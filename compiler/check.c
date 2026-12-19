@@ -1232,3 +1232,206 @@ static void chk_stmt(Ck *c, Stmt *s) {
             c->scope = outer;
             break;
         }
+        case ST_MATCH: {
+            Type *subj = chk_expr(c, s->subject);
+            for (int i = 0; i < s->narms; i++) {
+                Scope *outer = c->scope;
+                c->scope = scope_new(c->a, outer);
+                for (int k = 0; k < s->arms[i].npats; k++) {
+                    Pat *pt = &s->arms[i].pats[k];
+                    if (pt->kind == 5 || pt->kind == 6) {
+                        if (subj->kind != TY_RESULT && subj->kind != TY_ERR)
+                            ck_err_at(c, s->arms[i].line, 1, "E3023",
+                                      "pattern_type_mismatch",
+                                      "`ok`/`err` patterns require a `Result<T>`", NULL,
+                                      NULL, NULL);
+                        if (pt->bind)
+                            scope_declare(c->a, c->scope, pt->bind,
+                                          subj->a ? subj->a : ty_new(c->a, TY_ANY), 0,
+                                          0);
+                    } else if (pt->kind == 7) {
+                        if (subj->kind != TY_OPTION && subj->kind != TY_ERR)
+                            ck_err_at(c, s->arms[i].line, 1, "E3023",
+                                      "pattern_type_mismatch",
+                                      "`some` pattern requires an `Option<T>`", NULL,
+                                      NULL, NULL);
+                        if (pt->bind)
+                            scope_declare(c->a, c->scope, pt->bind,
+                                          subj->a ? subj->a : ty_new(c->a, TY_ANY), 0,
+                                          0);
+                    } else if (pt->kind == 9) {
+                        scope_declare(c->a, c->scope, pt->bind, subj, 0, 0);
+                    }
+                }
+                for (int k = 0; k < s->arms[i].body->nstmts; k++)
+                    chk_stmt(c, s->arms[i].body->stmts[k]);
+                c->scope = outer;
+            }
+            break;
+        }
+        case ST_RETURN: {
+            Type *ret = s->ret ? chk_expr(c, s->ret) : NULL;
+            if (c->fn) {
+                Type *want = c->fn->ret ? c->fn->ret : ty_new(c->a, TY_VOID);
+                if (want->kind == TY_VOID && s->ret)
+                    ck_err(c, s->ret, "E3024", "type_mismatch",
+                           arena_printf(c->a,
+                                        "`%s` returns `void` but `return` has a value",
+                                        c->fn->name),
+                           "remove the value", c->fn->name);
+                else if (want->kind != TY_VOID && !s->ret)
+                    ck_err_at(c, s->line, s->col, "E3025", "missing_value",
+                              arena_printf(c->a, "`%s` must return `%s`", c->fn->name,
+                                           type_repr(c, want)),
+                              NULL, c->fn->name, NULL);
+                else if (ret && !assignable(want, ret))
+                    ck_err(c, s->ret, "E3004", "type_mismatch",
+                           arena_printf(c->a, "`%s` returns `%s`, found `%s`",
+                                        c->fn->name, type_repr(c, want),
+                                        type_repr(c, ret)),
+                           NULL, c->fn->name);
+            }
+            break;
+        }
+        case ST_BREAK:
+        case ST_CONTINUE:
+            if (c->loop_depth == 0)
+                ck_err_at(c, s->line, s->col, "E3026", "bad_control_flow",
+                          "`break`/`continue` outside of a loop", NULL, NULL, NULL);
+            break;
+        case ST_BLOCK: {
+            Scope *outer = c->scope;
+            c->scope = scope_new(c->a, outer);
+            for (int i = 0; i < s->nstmts; i++) chk_stmt(c, s->stmts[i]);
+            c->scope = outer;
+            break;
+        }
+    }
+}
+
+/* ------------------------------------------------------------- program --- */
+static void check_struct_recursion(Ck *c, StructDecl *s, StructDecl **stack,
+                                   int depth) {
+    for (int i = 0; i < depth; i++)
+        if (stack[i] == s) return;
+    if (depth >= 32) return;
+    stack[depth] = s;
+    for (int f = 0; f < s->nfields; f++) {
+        Type *ft = s->fields[f].ty;
+        if (ft && ft->kind == TY_STRUCT && ft->st) {
+            if (ft->st == s)
+                ck_err_at(c, s->fields[f].line, 1, "E3027", "recursive_value_type",
+                          arena_printf(c->a,
+                                       "struct `%s` cannot contain itself by value; "
+                                       "use `List<%s>`",
+                                       s->name, s->name),
+                          NULL, s->name, NULL);
+            else
+                check_struct_recursion(c, ft->st, stack, depth + 1);
+        }
+    }
+}
+
+void check_program(Arena *a, Diags *d, Program *p) {
+    Ck c;
+    memset(&c, 0, sizeof c);
+    c.a = a;
+    c.d = d;
+    c.p = p;
+
+    for (int i = 0; i < p->nconsts; i++) {
+        ConstDecl *k = p->consts[i];
+        k->ty = chk_type(&c, k->ty, k->line, 1);
+        Type *init = chk_expr(&c, k->init);
+        if (!assignable(k->ty, init))
+            ck_err_at(&c, k->line, 1, "E3004", "type_mismatch",
+                      arena_printf(a,
+                                   "constant `%s` is `%s` but initialised with `%s`",
+                                   k->name, type_repr(&c, k->ty), type_repr(&c, init)),
+                      NULL, k->name, NULL);
+        if (k->init && k->init->kind == EX_INT) {
+            k->is_const_int = 1;
+            k->ival = k->init->ival;
+        } else if (k->init && k->init->kind == EX_UNARY && k->init->op &&
+                   !strcmp(k->init->op, "-") && k->init->lhs->kind == EX_INT) {
+            k->is_const_int = 1;
+            k->ival = -k->init->lhs->ival;
+        } else if (k->init && k->init->kind == EX_FLOAT) {
+            k->is_const_float = 1;
+            k->fval = k->init->fval;
+        }
+    }
+
+    for (int i = 0; i < p->nstructs; i++) {
+        StructDecl *s = p->structs[i];
+        for (int f = 0; f < s->nfields; f++)
+            s->fields[f].ty = chk_type(&c, s->fields[f].ty, s->fields[f].line, 1);
+    }
+    for (int i = 0; i < p->nstructs; i++) {
+        StructDecl *s = p->structs[i];
+        for (int f = 0; f < s->nfields; f++) {
+            if (!s->fields[f].def) continue;
+            Type *dt = chk_expr(&c, s->fields[f].def);
+            if (!assignable(s->fields[f].ty, dt))
+                ck_err_at(&c, s->fields[f].line, 1, "E3004", "type_mismatch",
+                          arena_printf(a, "default of `%s` is `%s`, expected `%s`",
+                                       s->fields[f].name, type_repr(&c, dt),
+                                       type_repr(&c, s->fields[f].ty)),
+                          NULL, s->fields[f].name, NULL);
+        }
+        StructDecl *stack[32];
+        check_struct_recursion(&c, s, stack, 0);
+    }
+    for (int i = 0; i < p->nstructs; i++) {
+        StructDecl *s = p->structs[i];
+        c.scope = scope_new(a, NULL);
+        for (int f = 0; f < s->nfields; f++)
+            scope_declare(a, c.scope, s->fields[f].name, s->fields[f].ty, 1, 0);
+        for (int k = 0; k < s->ninvs; k++) {
+            Type *it = chk_expr(&c, s->invs[k]);
+            if (it->kind != TY_BOOL && it->kind != TY_ERR)
+                ck_err(&c, s->invs[k], "E2005", "contract_type_error",
+                       arena_printf(a, "invariant of `%s` must be `bool`", s->name), NULL,
+                       s->name);
+        }
+        c.scope = NULL;
+    }
+
+    for (int i = 0; i < p->nfns; i++) {
+        FnDecl *f = p->fns[i];
+        for (int k = 0; k < f->nparams; k++)
+            f->params[k].ty = chk_type(&c, f->params[k].ty, f->params[k].line, 1);
+        f->ret = chk_type(&c, f->ret, f->line, f->col);
+    }
+
+    for (int i = 0; i < p->nfns; i++) {
+        FnDecl *f = p->fns[i];
+        c.fn = f;
+        c.loop_depth = 0;
+        c.scope = scope_new(a, NULL);
+        for (int k = 0; k < f->nparams; k++)
+            scope_declare(a, c.scope, f->params[k].name, f->params[k].ty, 0, 1);
+        for (int k = 0; k < f->nreqs; k++) chk_expr(&c, f->reqs[k]);
+        for (int k = 0; k < f->nens; k++) {
+            scope_declare(a, c.scope, "result", f->ret, 0, 0);
+            chk_expr(&c, f->ens[k]);
+        }
+        if (f->body)
+            for (int k = 0; k < f->body->nstmts; k++)
+                chk_stmt(&c, f->body->stmts[k]);
+        if (f->body && f->ret && f->ret->kind != TY_VOID && !stmt_returns(f->body)) {
+            f->returns_on_all_paths = 0;
+            ck_err_at(&c, f->line, f->col, "E3010", "missing_return",
+                      arena_printf(a,
+                                   "`%s` returns `%s` but a path reaches the end "
+                                   "without `return`",
+                                   f->name, type_repr(&c, f->ret)),
+                      "add a `return` on every path", f->name, NULL);
+        } else {
+            f->returns_on_all_paths = 1;
+        }
+        verify_contracts(&c, f);
+        c.scope = NULL;
+    }
+    c.fn = NULL;
+}
