@@ -137,6 +137,12 @@ static const char *unbox(G *g, Type *t, const char *ve) {
 
 static int is_ref(Type *t) { return type_is_ref(t); }
 
+static Type *ty_make(G *g, TypeKind k) {
+    Type *t = (Type *)arena_alloc(g->a, sizeof(Type));
+    t->kind = k;
+    return t;
+}
+
 static char *to_json_expr(G *g, Type *t, const char *ce) {
     if (!t) return "lyn_json_null()";
     switch (t->kind) {
@@ -482,10 +488,17 @@ static char *gen_expr(G *g, Expr *e) {
                     g->indent--;
                     estmt(g, "}");
                 } else {
+                    int propagates = g->fn && g->fn->ret &&
+                                     (g->fn->ret->kind == TY_RESULT ||
+                                      g->fn->ret->kind == TY_OPTION);
                     estmt(g, "if (!lyn_res_is_ok(%s)) {", t1);
                     g->indent++;
-                    gen_cleanup(g, g->scope, NULL);
-                    estmt(g, "return lyn_res_propagate(%s);", t1);
+                    if (propagates) {
+                        gen_cleanup(g, g->scope, NULL);
+                        estmt(g, "return lyn_res_propagate(%s);", t1);
+                    } else {
+                        estmt(g, "lyn_panic_str(lyn_res_error(%s));", t1);
+                    }
                     g->indent--;
                     estmt(g, "}");
                 }
@@ -891,16 +904,19 @@ static char *gen_builtin(G *g, Expr *e) {
     }
     char *res = gen_builtin_inner(g, e);
     Type *rt = e->ty;
-    if (rt && is_ref(rt)) {
-        char *t = tmpname(g, "bres");
-        estmt(g, "%s %s = %s;", ctype(g, rt), t, res);
+    if (!rt || rt->kind == TY_VOID) {
+        estmt(g, "%s;", res);
         for (int i = 0; i < ntmps; i++)
             estmt(g, "lyn_release_((void *)%s);", tmps[i]);
-        return arena_strdup(g->a, t);
+        return "((void)0)";
     }
+    /* Always stage the result so the argument releases happen after the call
+     * but before the enclosing expression consumes it. */
+    char *t = tmpname(g, "bres");
+    estmt(g, "%s %s = %s;", ctype(g, rt), t, res);
     for (int i = 0; i < ntmps; i++)
         estmt(g, "lyn_release_((void *)%s);", tmps[i]);
-    return res;
+    return arena_strdup(g->a, t);
 }
 
 static char *gen_builtin_inner(G *g, Expr *e) {
@@ -1227,6 +1243,7 @@ static char *gen_builtin_inner(G *g, Expr *e) {
         if (t && t->kind == TY_JSON) return arena_printf(g->a, "lyn_json_len(%s)", x);
         return "0";
     }
+    if (!strcmp(n, "map") && e->nargs == 0) return "lyn_map_new(4, 0)";
     if (!strcmp(n, "filter") || !strcmp(n, "map") || !strcmp(n, "sort_by") ||
         !strcmp(n, "for_each") || !strcmp(n, "any") || !strcmp(n, "all")) {
         char *x = gen_expr(g, a[0]);
@@ -1370,8 +1387,15 @@ static void gen_stmt(G *g, Stmt *s) {
                     else
                         val = arena_printf(g->a, "(%s %c %s)", cn, s->op[0], v);
                 }
-                if (is_ref(ty)) estmt(g, "lyn_release_((void *)%s);", cn);
-                estmt(g, "%s = %s;", cn, val);
+                if (is_ref(ty)) {
+                    /* the RHS may read the old value (acc = acc + x) */
+                    char *t = tmpname(g, "asg");
+                    estmt(g, "%s %s = %s;", ctype(g, ty), t, val);
+                    estmt(g, "lyn_release_((void *)%s);", cn);
+                    estmt(g, "%s = %s;", cn, t);
+                } else {
+                    estmt(g, "%s = %s;", cn, val);
+                }
                 break;
             }
             if (t->kind == EX_FIELD) {
@@ -1394,10 +1418,15 @@ static void gen_stmt(G *g, Stmt *s) {
                         val = arena_printf(g->a, "(%s->%s %c %s)", base, t->field,
                                            s->op[0], v);
                 }
-                if (fd && is_ref(fd->ty))
+                if (fd && is_ref(fd->ty)) {
+                    char *tmp = tmpname(g, "asg");
+                    estmt(g, "%s %s = %s;", ctype(g, fd->ty), tmp, val);
                     estmt(g, "if (%s->%s) lyn_release_((void *)%s->%s);", base,
                           t->field, base, t->field);
-                estmt(g, "%s->%s = %s;", base, t->field, val);
+                    estmt(g, "%s->%s = %s;", base, t->field, tmp);
+                } else {
+                    estmt(g, "%s->%s = %s;", base, t->field, val);
+                }
                 if (sty && sty->st && sty->st->ninvs > 0)
                     estmt(g, "if (!Lyn_%s__inv(%s)) lyn_contract_fail(\"%s\", "
                              "\"invariant\", \"struct invariant\", __FILE__, __LINE__);",
@@ -1580,14 +1609,17 @@ static void gen_stmt(G *g, Stmt *s) {
                     Pat *pt = &arm->pats[k];
                     if (!pt->bind) continue;
                     Type *bt = NULL;
-                    if (pt->kind == 5 || pt->kind == 6 || pt->kind == 7)
+                    if (pt->kind == 6) bt = ty_make(g, TY_STR);
+                    else if (pt->kind == 5 || pt->kind == 7)
                         bt = st && st->a ? st->a : NULL;
                     else if (pt->kind == 9)
                         bt = st;
                     if (!bt) continue;
                     const char *bn = local_name(g, pt->bind);
                     char *u;
-                    if (pt->kind == 5 || pt->kind == 6 || pt->kind == 7)
+                    if (pt->kind == 6)
+                        u = arena_printf(g->a, "(LynStr *)lyn_res_error(%s)", sub);
+                    else if (pt->kind == 5 || pt->kind == 7)
                         u = unbox(g, bt, arena_printf(g->a, "%s->v", sub));
                     else
                         u = arena_printf(g->a, "%s", sub);
@@ -1611,8 +1643,8 @@ static void gen_stmt(G *g, Stmt *s) {
                 estmt(g, "lyn_panic(\"match\", \"no match arm matched\", __FILE__, "
                          "__LINE__);");
                 g->indent--;
+                estmt(g, "}");
             }
-            estmt(g, "}");
             if (is_ref(st)) estmt(g, "lyn_release_((void *)%s);", sub);
             break;
         }

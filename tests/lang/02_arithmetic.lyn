@@ -1,0 +1,16 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: 7
+// STDOUT: 3
+// STDOUT: 20
+// STDOUT: 2
+// STDOUT: 3.5
+import std.io
+fn main() -> int {
+    io.println(1 + 2 * 3)
+    io.println(10 - 7)
+    io.println(4 * 5)
+    io.println(7 / 3)
+    io.println(7.0 / 2.0)
+    return 0
+}

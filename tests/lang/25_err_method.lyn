@@ -1,0 +1,8 @@
+// MODE: verify
+// VERIFY_OK: false
+// VERIFY_CODE: E3006
+fn main() -> int {
+    let s = "x"
+    let n = s.no_such_method()
+    return 0
+}

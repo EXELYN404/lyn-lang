@@ -394,6 +394,10 @@ static Expr *parse_primary(P *p) {
             e->name = "none";
             e->nargs = 0;
             next(p);
+            if (p->cur.k == TK_LPAREN) {
+                next(p);
+                expect(p, TK_RPAREN, "`)`");
+            }
             return e;
         }
         default:

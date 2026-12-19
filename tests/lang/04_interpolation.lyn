@@ -1,0 +1,14 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: agent 7 status ready
+// STDOUT: pi 3.5 ok true
+import std.io
+fn main() -> int {
+    let id = 7
+    let status = "ready"
+    io.println("agent {id} status {status}")
+    let pi = 3.5
+    let ok = true
+    io.println("pi {pi} ok {ok}")
+    return 0
+}

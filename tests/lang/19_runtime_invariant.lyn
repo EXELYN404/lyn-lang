@@ -1,0 +1,15 @@
+// MODE: run
+// EXIT: 3
+// STDERR_CONTAINS: invariant
+import std.io
+struct Quota {
+    left: int = 10
+    invariant left >= 0
+}
+fn main() -> int {
+    let mut q = Quota { left: 5 }
+    let delta = -20
+    q.left = q.left + delta
+    io.println("left {q.left}")
+    return 0
+}

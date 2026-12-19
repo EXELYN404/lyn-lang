@@ -1,0 +1,9 @@
+// MODE: verify
+// VERIFY_OK: false
+// VERIFY_CODE: E2002
+fn f(x: int) -> int
+    ensures 1 > 2
+{
+    return x
+}
+fn main() -> int { return 0 }

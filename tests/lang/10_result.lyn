@@ -1,0 +1,23 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: ok 70
+// STDOUT: err insufficient
+import std.io
+fn charge(balance: int, amount: int) -> Result<int>
+    requires amount > 0
+    ensures result >= 0
+{
+    if amount > balance { return err("insufficient") }
+    return ok(balance - amount)
+}
+fn main() -> int {
+    match charge(100, 30) {
+        ok(v) => io.println("ok {v}")
+        err(e) => io.println("err {e}")
+    }
+    match charge(10, 30) {
+        ok(v) => io.println("ok {v}")
+        err(e) => io.println("err {e}")
+    }
+    return 0
+}

@@ -1,0 +1,11 @@
+// MODE: run
+// EXIT: 3
+// STDERR_CONTAINS: contract violation
+// STDERR_CONTAINS: requires
+import std.io
+fn f(x: int) -> int requires x > 0 { return x }
+fn main() -> int {
+    let v = -3
+    io.println("res {f(v)}")
+    return 0
+}

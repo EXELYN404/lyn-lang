@@ -1,0 +1,24 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: 0
+// STDOUT: 1
+// STDOUT: 2
+// STDOUT: sum 6
+// STDOUT: broke at 2
+import std.io
+fn main() -> int {
+    for i in 0..3 { io.println(i) }
+    let xs = [1, 2, 3]
+    let mut sum = 0
+    for x in xs { sum = sum + x }
+    io.println("sum {sum}")
+    let mut n = 0
+    while true {
+        if n == 2 {
+            io.println("broke at {n}")
+            break
+        }
+        n = n + 1
+    }
+    return 0
+}

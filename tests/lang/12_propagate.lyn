@@ -1,0 +1,24 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: inner ok
+// STDOUT: propagated bad
+import std.io
+fn inner(ok: bool) -> Result<int> {
+    if ok { return ok(1) }
+    return err("bad")
+}
+fn outer(ok: bool) -> Result<int> {
+    let v = inner(ok)?
+    return ok(v + 1)
+}
+fn main() -> int {
+    match outer(true) {
+        ok(v) => io.println("inner ok")
+        err(e) => io.println("err {e}")
+    }
+    match outer(false) {
+        ok(v) => io.println("ok {v}")
+        err(e) => io.println("propagated {e}")
+    }
+    return 0
+}

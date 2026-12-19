@@ -1,0 +1,23 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: {"agent":"lyn","quota":42}
+// STDOUT: lyn
+// STDOUT: 42
+import std.io
+import std.json
+fn main() -> int {
+    let o = json.object()
+    json.set_str(o, "agent", "lyn")
+    json.set_int(o, "quota", 42)
+    let text = json.encode(o)
+    io.println(text)
+    let back = json.decode(text)
+    match back {
+        ok(v) => {
+            io.println(json.get_str(v, "agent").unwrap_or("?"))
+            io.println(json.get_int(v, "quota").unwrap_or(0))
+        }
+        err(e) => io.println("bad json")
+    }
+    return 0
+}

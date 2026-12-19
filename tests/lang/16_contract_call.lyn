@@ -1,0 +1,13 @@
+// MODE: verify
+// VERIFY_OK: false
+// VERIFY_CODE: E2003
+fn withdraw(balance: int, amount: int) -> int
+    requires amount > 0
+    requires balance >= amount
+{
+    return balance - amount
+}
+fn main() -> int {
+    let v = withdraw(10, 50)
+    return 0
+}

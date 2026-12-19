@@ -1,0 +1,14 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: true
+// STDOUT: hello file
+import std.io
+import std.fs
+fn main() -> int {
+    let path = "/tmp/lyn_fs_test.txt"
+    let w = fs.write_text(path, "hello file")
+    io.println(fs.exists(path))
+    let r = fs.read_text(path)?
+    io.println(r)
+    return 0
+}

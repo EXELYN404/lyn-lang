@@ -1,0 +1,21 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: 3
+// STDOUT: true
+// STDOUT: true
+// STDOUT: true
+// STDOUT: false
+import std.io
+fn main() -> int {
+    let mut m: Map<str, int> = map()
+    m.set("a", 1)
+    m.set("b", 2)
+    m.set("c", 3)
+    let ks = m.keys()
+    io.println(ks.len())
+    io.println(ks.contains("a"))
+    io.println(ks.contains("b"))
+    io.println(ks.contains("c"))
+    io.println(ks.contains("zzz"))
+    return 0
+}

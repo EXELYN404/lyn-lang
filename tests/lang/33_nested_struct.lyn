@@ -1,0 +1,17 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: org 3
+import std.io
+struct Agent {
+    name: str
+    tokens: int = 0
+}
+struct Workspace {
+    title: str
+    agents: List<Agent>
+}
+fn main() -> int {
+    let ws = Workspace { title: "org", agents: [Agent { name: "a" }, Agent { name: "b" }, Agent { name: "c" }] }
+    io.println("{ws.title} {ws.agents.len()}")
+    return 0
+}

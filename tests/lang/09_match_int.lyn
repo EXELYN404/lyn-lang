@@ -1,0 +1,22 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: zero
+// STDOUT: small
+// STDOUT: mid
+// STDOUT: big
+import std.io
+fn classify(n: int) -> str {
+    match n {
+        0 => { return "zero" }
+        1 | 2 => { return "small" }
+        3..10 => { return "mid" }
+        _ => { return "big" }
+    }
+}
+fn main() -> int {
+    io.println(classify(0))
+    io.println(classify(2))
+    io.println(classify(5))
+    io.println(classify(99))
+    return 0
+}

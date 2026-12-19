@@ -1,0 +1,11 @@
+// MODE: verify
+// VERIFY_OK: false
+// VERIFY_CODE: E2001
+import std.io
+fn f(x: int) -> int
+    requires x > 0
+    requires x < 0
+{
+    return x
+}
+fn main() -> int { return 0 }

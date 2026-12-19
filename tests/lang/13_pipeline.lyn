@@ -1,0 +1,15 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: 5
+// STDOUT: 8,10
+import std.io
+fn double(x: int) -> int { return x * 2 }
+fn is_big(x: int) -> bool { return x > 6 }
+fn main() -> int {
+    let xs = [1, 2, 3, 4, 5]
+    let doubled = xs |> map(|x: int| x * 2)
+    io.println(doubled.len())
+    let big = doubled |> filter(|x: int| x > 6)
+    io.println(big.join(","))
+    return 0
+}

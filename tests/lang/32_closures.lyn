@@ -1,0 +1,8 @@
+// MODE: verify
+// VERIFY_OK: false
+// VERIFY_CODE: E3028
+fn main() -> int {
+    let base = 10
+    let f = |x: int| x + base
+    return 0
+}

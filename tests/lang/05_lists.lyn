@@ -1,0 +1,17 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: 3
+// STDOUT: 2
+// STDOUT: 1,2,3,9
+// STDOUT: 2
+import std.io
+fn main() -> int {
+    let mut xs = [1, 2, 3]
+    io.println(xs.len())
+    xs.push(9)
+    xs.set(0, 1)
+    io.println(xs[1])
+    io.println(xs.join(","))
+    io.println(xs.index_of(3))
+    return 0
+}

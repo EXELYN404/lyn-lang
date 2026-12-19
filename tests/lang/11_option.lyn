@@ -1,0 +1,23 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: some 5
+// STDOUT: none
+import std.io
+fn find(xs: List<int>, want: int) -> Option<int> {
+    for x in xs {
+        if x == want { return some(x) }
+    }
+    return none()
+}
+fn main() -> int {
+    let xs = [1, 5, 9]
+    match find(xs, 5) {
+        some(v) => io.println("some {v}")
+        none => io.println("none")
+    }
+    match find(xs, 7) {
+        some(v) => io.println("some {v}")
+        none => io.println("none")
+    }
+    return 0
+}

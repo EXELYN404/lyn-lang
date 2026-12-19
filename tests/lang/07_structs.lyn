@@ -1,0 +1,17 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: k1 1000
+// STDOUT: k1 250
+import std.io
+struct ApiKey {
+    id: str
+    quota: int = 1000
+    invariant quota >= 0
+}
+fn main() -> int {
+    let mut key = ApiKey { id: "k1" }
+    io.println("{key.id} {key.quota}")
+    key.quota = key.quota - 750
+    io.println("{key.id} {key.quota}")
+    return 0
+}

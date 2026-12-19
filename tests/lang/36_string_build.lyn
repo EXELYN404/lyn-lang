@@ -1,0 +1,19 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: [a|b|c]
+// STDOUT: 11
+import std.io
+fn main() -> int {
+    let mut acc = "["
+    let items = ["a", "b", "c"]
+    for i in 0..3 {
+        if i > 0 { acc = acc + "|" }
+        acc = acc + items[i]
+    }
+    acc = acc + "]"
+    io.println(acc)
+    let mut n = 0
+    for i in 0..11 { n = n + 1 }
+    io.println(n)
+    return 0
+}

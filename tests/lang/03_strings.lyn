@@ -1,0 +1,17 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: HELLO
+// STDOUT: hello world
+// STDOUT: 5
+// STDOUT: true
+// STDOUT: b,c
+import std.io
+fn main() -> int {
+    io.println("hello".upper())
+    io.println("hello".replace("l", "L").lower() + " world")
+    io.println("hello".len())
+    io.println("hello".starts_with("he"))
+    let parts = "a,b,c".split(",")
+    io.println("{parts[1]},{parts[2]}")
+    return 0
+}

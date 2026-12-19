@@ -1,0 +1,8 @@
+// MODE: run
+// EXIT: 4
+// STDERR_CONTAINS: division by zero
+fn main() -> int {
+    let d = 0
+    let x = 10 / d
+    return 0
+}

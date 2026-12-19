@@ -1,0 +1,14 @@
+// MODE: run
+// EXIT: 3
+// STDERR_CONTAINS: ensures
+import std.io
+fn f(x: int) -> int
+    ensures result < 10
+{
+    return x + 100
+}
+fn main() -> int {
+    let n = 5
+    io.println("res {f(n)}")
+    return 0
+}

@@ -1,0 +1,17 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: 100 -> 70
+import std.io
+fn spend(balance: int, amount: int) -> int
+    requires amount > 0
+    requires balance >= amount
+    ensures result == old(balance) - amount
+{
+    return balance - amount
+}
+fn main() -> int {
+    let b = 100
+    let after = spend(b, 30)
+    io.println("{b} -> {after}")
+    return 0
+}

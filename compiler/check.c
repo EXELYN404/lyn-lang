@@ -269,7 +269,7 @@ static const BSpec BUILTINS[] = {
     {"http.cors", 2},         {"ai.tool", 3},           {"ai.call", 2},
     {"ai.result", 3},         {"ai.validate_args", 2},  {"ai.extract_json", 1},
     {"ai.repair", 1},         {"len", 1},               {"filter", 2},
-    {"map", 2},               {"reduce", 3},            {"for_each", 2},
+    {"map", -1},              {"reduce", 3},            {"for_each", 2},
     {"any", 2},               {"all", 2},               {"sum", 1},
     {"sort_by", 2},           {"join", 2},              {"range", 2},
     {"panic", 1},             {"ok", 1},                {"err", 1},
@@ -363,6 +363,12 @@ static Type *builtin_ret(Ck *c, Expr *e) {
     if (!strcmp(n, "ai.extract_json")) return ty_generic(c, TY_RESULT, json);
     if (!strcmp(n, "ai.repair")) return strt;
     if (!strcmp(n, "len")) return intt;
+    if (!strcmp(n, "map") && e->nargs == 0) {
+        Type *m = ty_new(c->a, TY_MAP);
+        m->a = strt;
+        m->b = any;
+        return m;
+    }
     if (!strcmp(n, "filter") || !strcmp(n, "map") || !strcmp(n, "sort_by"))
         return arg0 ? arg0 : ty_generic(c, TY_LIST, any);
     if (!strcmp(n, "reduce")) return arg1 ? arg1 : any;
@@ -472,6 +478,67 @@ static Fold fold_expr(Ck *c, Expr *e, FoldEnv *env) {
 }
 
 /* ----------------------------------------------------------- contracts --- */
+typedef struct {
+    const char *var;
+    int has_lo, has_hi;
+    int64_t lo, hi;
+} Range;
+
+/* Collects interval constraints `x > c`, `x >= c`, `x < c`, `x <= c`, `x == c`
+ * from the preconditions so that contradictory clauses are caught even when
+ * each clause is individually satisfiable. */
+static void collect_range(Ck *c, Expr *e, Range *rs, int *nrs) {
+    if (!e || e->kind != EX_BINARY || !e->op) return;
+    const char *op = e->op;
+    if (strcmp(op, ">") && strcmp(op, ">=") && strcmp(op, "<") &&
+        strcmp(op, "<=") && strcmp(op, "=="))
+        return;
+    Expr *var = e->lhs;
+    Expr *num = e->rhs;
+    int flipped = 0;
+    if (var->kind != EX_IDENT) {
+        var = e->rhs;
+        num = e->lhs;
+        flipped = 1;
+    }
+    if (var->kind != EX_IDENT) return;
+    Fold f = fold_expr(c, num, NULL);
+    if (!f.valid) return;
+    const char *vname = var->name;
+    int idx = -1;
+    for (int i = 0; i < *nrs; i++)
+        if (!strcmp(rs[i].var, vname)) idx = i;
+    if (idx < 0) {
+        if (*nrs >= 32) return;
+        idx = (*nrs)++;
+        rs[idx].var = vname;
+        rs[idx].has_lo = rs[idx].has_hi = 0;
+        rs[idx].lo = rs[idx].hi = 0;
+    }
+    if (flipped) {
+        if (!strcmp(op, ">")) op = "<";
+        else if (!strcmp(op, ">=")) op = "<=";
+        else if (!strcmp(op, "<")) op = ">";
+        else if (!strcmp(op, "<=")) op = ">=";
+    }
+    if (!strcmp(op, ">")) {
+        int64_t v = f.v + 1;
+        if (!rs[idx].has_lo || v > rs[idx].lo) { rs[idx].has_lo = 1; rs[idx].lo = v; }
+    } else if (!strcmp(op, ">=")) {
+        int64_t v = f.v;
+        if (!rs[idx].has_lo || v > rs[idx].lo) { rs[idx].has_lo = 1; rs[idx].lo = v; }
+    } else if (!strcmp(op, "<")) {
+        int64_t v = f.v - 1;
+        if (!rs[idx].has_hi || v < rs[idx].hi) { rs[idx].has_hi = 1; rs[idx].hi = v; }
+    } else if (!strcmp(op, "<=")) {
+        int64_t v = f.v;
+        if (!rs[idx].has_hi || v < rs[idx].hi) { rs[idx].has_hi = 1; rs[idx].hi = v; }
+    } else {
+        if (!rs[idx].has_lo || f.v > rs[idx].lo) { rs[idx].has_lo = 1; rs[idx].lo = f.v; }
+        if (!rs[idx].has_hi || f.v < rs[idx].hi) { rs[idx].has_hi = 1; rs[idx].hi = f.v; }
+    }
+}
+
 static void verify_contracts(Ck *c, FnDecl *fn) {
     FoldEnv env;
     memset(&env, 0, sizeof env);
@@ -503,6 +570,22 @@ static void verify_contracts(Ck *c, FnDecl *fn) {
                                 "function can never be called",
                                 i + 1, fn->name),
                    "remove the precondition or make it satisfiable", fn->name);
+    }
+    {
+        Range rs[32];
+        int nrs = 0;
+        for (int i = 0; i < fn->nreqs; i++) collect_range(c, fn->reqs[i], rs, &nrs);
+        for (int i = 0; i < nrs; i++) {
+            if (rs[i].has_lo && rs[i].has_hi && rs[i].lo > rs[i].hi)
+                ck_err_at(c, fn->line, fn->col, "E2001", "contract_unsatisfiable",
+                          arena_printf(c->a,
+                                       "preconditions of `%s` contradict each other: "
+                                       "`%s` must be >= %lld and <= %lld",
+                                       fn->name, rs[i].var, (long long)rs[i].lo,
+                                       (long long)rs[i].hi),
+                          "relax or remove one of the conflicting clauses", fn->name,
+                          NULL);
+        }
     }
     for (int i = 0; i < fn->nens; i++) {
         Expr *r = fn->ens[i];
@@ -919,7 +1002,7 @@ static Type *chk_call(Ck *c, Expr *e) {
     const BSpec *b = find_builtin(e->name);
     if (b) {
         e->is_builtin = 1;
-        if (e->nargs != b->nparams)
+        if (b->nparams >= 0 && e->nargs != b->nparams)
             ck_err(c, e, "E3016", "arity_mismatch",
                    arena_printf(c->a, "`%s` expects %d argument(s), got %d", e->name,
                                 b->nparams, e->nargs),
@@ -1005,12 +1088,6 @@ static Type *chk_expr(Ck *c, Expr *e) {
                            NULL, NULL);
                     t = ty_new(c->a, TY_ERR);
                 } else {
-                    if (!c->fn || (c->fn->ret->kind != TY_RESULT &&
-                                   c->fn->ret->kind != TY_OPTION))
-                        ck_err(c, e, "E3018", "bad_propagation",
-                               "`?` is only allowed inside a function returning "
-                               "`Result<T>` or `Option<T>`",
-                               NULL, c->fn ? c->fn->name : NULL);
                     if (c->fn) c->fn->has_result_binding = 1;
                     t = inner->a ? inner->a : ty_new(c->a, TY_ANY);
                     e->owned = 1;
@@ -1250,8 +1327,11 @@ static void chk_stmt(Ck *c, Stmt *s) {
                                       NULL, NULL);
                         if (pt->bind)
                             scope_declare(c->a, c->scope, pt->bind,
-                                          subj->a ? subj->a : ty_new(c->a, TY_ANY), 0,
-                                          0);
+                                          pt->kind == 6
+                                              ? ty_new(c->a, TY_STR)
+                                              : (subj->a ? subj->a
+                                                         : ty_new(c->a, TY_ANY)),
+                                          0, 0);
                     } else if (pt->kind == 7) {
                         if (subj->kind != TY_OPTION && subj->kind != TY_ERR)
                             ck_err_at(c, s->arms[i].line, 1, "E3023",
