@@ -29,6 +29,7 @@ typedef struct {
     const char *conv_names[128];
     int nconv;
     int in_ensures;
+    int in_struct_inv;
 } G;
 
 static char *gen_expr(G *g, Expr *e);
@@ -399,7 +400,7 @@ static char *gen_if_expr(G *g, Expr *e) {
         char *a = gen_owned(g, tv);
         estmt(g, "%s = %s;", t, a);
     }
-    gen_cleanup(g, g->scope, NULL);
+    gen_cleanup(g, g->scope, g->scope->parent);
     gscope_pop(g);
     g->indent--;
     estmt(g, "} else {");
@@ -416,7 +417,7 @@ static char *gen_if_expr(G *g, Expr *e) {
     } else if (eb) {
         gen_stmt(g, eb);
     }
-    gen_cleanup(g, g->scope, NULL);
+    gen_cleanup(g, g->scope, g->scope->parent);
     gscope_pop(g);
     g->indent--;
     estmt(g, "}");
@@ -425,6 +426,7 @@ static char *gen_if_expr(G *g, Expr *e) {
 
 static char *gen_expr(G *g, Expr *e) {
     if (!e) return "0";
+    if (e->c_override) return (char *)e->c_override;
     switch (e->kind) {
         case EX_INT:
             return arena_printf(g->a, "((int64_t)%lldLL)", (long long)e->ival);
@@ -454,6 +456,8 @@ static char *gen_expr(G *g, Expr *e) {
         case EX_INTERP: return gen_interp(g, e);
         case EX_IDENT:
             if (g->in_ensures && !strcmp(e->name, "result")) return "__lyn_result";
+            if (g->in_struct_inv && e->var)
+                return arena_printf(g->a, "self->%s", e->name);
             if (e->var) return arena_printf(g->a, "%s", local_name(g, e->name));
             if (e->callee) return arena_printf(g->a, "(void *)lyn_fn_%s", e->name);
             for (int i = 0; i < g->p->nconsts; i++)
@@ -862,7 +866,44 @@ static char *gen_print(G *g, Expr *e, int nl, int err) {
     return "((void)0)";
 }
 
+static char *gen_builtin_inner(G *g, Expr *e);
+
+/* Builtins borrow their arguments. Any argument that carries an owned
+ * reference is materialised into a temporary and released after the call, so
+ * that `f(g())` never leaks g()'s result. */
 static char *gen_builtin(G *g, Expr *e) {
+    int has_owned = 0;
+    for (int i = 0; i < e->nargs; i++)
+        if (e->args[i]->ty && is_ref(e->args[i]->ty) && e->args[i]->owned)
+            has_owned = 1;
+    if (!has_owned) return gen_builtin_inner(g, e);
+    const char *tmps[16];
+    int ntmps = 0;
+    for (int i = 0; i < e->nargs && ntmps < 16; i++) {
+        Expr *a = e->args[i];
+        if (!(a->ty && is_ref(a->ty) && a->owned)) continue;
+        char *ce = gen_expr(g, a);
+        char *t = tmpname(g, "arg");
+        estmt(g, "%s %s = %s;", ctype(g, a->ty), t, ce);
+        a->c_override = t;
+        a->owned = 0;
+        tmps[ntmps++] = t;
+    }
+    char *res = gen_builtin_inner(g, e);
+    Type *rt = e->ty;
+    if (rt && is_ref(rt)) {
+        char *t = tmpname(g, "bres");
+        estmt(g, "%s %s = %s;", ctype(g, rt), t, res);
+        for (int i = 0; i < ntmps; i++)
+            estmt(g, "lyn_release_((void *)%s);", tmps[i]);
+        return arena_strdup(g->a, t);
+    }
+    for (int i = 0; i < ntmps; i++)
+        estmt(g, "lyn_release_((void *)%s);", tmps[i]);
+    return res;
+}
+
+static char *gen_builtin_inner(G *g, Expr *e) {
     if (e->kind == EX_METHOD) return gen_method(g, e);
     const char *n = e->name;
     if (!n) return "0";
@@ -1292,7 +1333,8 @@ static void gen_ensures(G *g, FnDecl *fn) {
         Buf esc;
         buf_init(&esc);
         cstr(&esc, txt.data ? txt.data : "ensures");
-        estmt(g, "LYN_ENSURE(%s, \"%s\", \"ensures\", %s);", ce, fn->name, esc.data);
+        estmt(g, "LYN_ENSURE(%s, \"%s\", \"ensures\", %s, \"%s\", %d);", ce,
+              fn->name, esc.data, g->p->path ? g->p->path : "?", fn->ens[i]->line);
         buf_free(&esc);
         buf_free(&txt);
     }
@@ -1415,7 +1457,7 @@ static void gen_stmt(G *g, Stmt *s) {
             for (int i = 0; i < s->then_s->nstmts; i++)
                 gen_stmt(g, s->then_s->stmts[i]);
             estmt(g, "__cont%d: ;", id);
-            gen_cleanup(g, g->scope, NULL);
+            gen_cleanup(g, g->scope, sc->parent);
             gscope_pop(g);
             g->indent--;
             estmt(g, "}");
@@ -1440,7 +1482,7 @@ static void gen_stmt(G *g, Stmt *s) {
                 for (int i = 0; i < s->then_s->nstmts; i++)
                     gen_stmt(g, s->then_s->stmts[i]);
                 estmt(g, "__cont%d: ;", id);
-                gen_cleanup(g, g->scope, NULL);
+                gen_cleanup(g, g->scope, sc->parent);
                 gscope_pop(g);
                 g->indent--;
                 estmt(g, "}");
@@ -1470,7 +1512,7 @@ static void gen_stmt(G *g, Stmt *s) {
                 for (int i = 0; i < s->then_s->nstmts; i++)
                     gen_stmt(g, s->then_s->stmts[i]);
                 estmt(g, "__cont%d: ;", id);
-                gen_cleanup(g, g->scope, NULL);
+                gen_cleanup(g, g->scope, sc->parent);
                 gscope_pop(g);
                 g->indent--;
                 estmt(g, "}");
@@ -1558,9 +1600,10 @@ static void gen_stmt(G *g, Stmt *s) {
                 }
                 for (int k = 0; k < arm->body->nstmts; k++)
                     gen_stmt(g, arm->body->stmts[k]);
-                gen_cleanup(g, g->scope, NULL);
+                gen_cleanup(g, g->scope, g->scope->parent);
                 gscope_pop(g);
                 g->indent--;
+                estmt(g, "}");
             }
             if (!has_wild) {
                 estmt(g, "%s{", first ? "" : "else ");
@@ -1583,7 +1626,31 @@ static void gen_stmt(G *g, Stmt *s) {
             }
             char *ce = gen_owned(g, s->ret);
             int has_ens = g->fn && g->fn->nens > 0;
-            if (has_ens) {
+            if (has_ens && rt &&
+                (rt->kind == TY_RESULT || rt->kind == TY_OPTION)) {
+                /* `result` binds the success payload; postconditions only apply
+                 * when the call succeeded. */
+                estmt(g, "%s __lyn_ret = %s;", ctype(g, rt), ce);
+                estmt(g, "if (%s(__lyn_ret)) {",
+                      rt->kind == TY_RESULT ? "lyn_res_is_ok" : "lyn_opt_is_some");
+                g->indent++;
+                Type *inner = rt->a;
+                if (inner && is_ref(inner))
+                    estmt(g, "%s __lyn_result = (%s)__lyn_ret->v.as.p;",
+                          ctype(g, inner), ctype(g, inner));
+                else
+                    estmt(g, "%s __lyn_result = %s;",
+                          ctype(g, inner ? inner : rt),
+                          unbox(g, inner, "__lyn_ret->v"));
+                int saved = g->in_ensures;
+                g->in_ensures = 1;
+                gen_ensures(g, g->fn);
+                g->in_ensures = saved;
+                g->indent--;
+                estmt(g, "}");
+                gen_cleanup(g, g->scope, NULL);
+                estmt(g, "return __lyn_ret;");
+            } else if (has_ens) {
                 estmt(g, "%s __lyn_result = %s;", ctype(g, rt), ce);
                 int saved = g->in_ensures;
                 g->in_ensures = 1;
@@ -1622,7 +1689,7 @@ static void gen_block(G *g, Stmt *s) {
     g->indent++;
     gscope_push(g);
     for (int i = 0; i < s->nstmts; i++) gen_stmt(g, s->stmts[i]);
-    gen_cleanup(g, g->scope, NULL);
+    gen_cleanup(g, g->scope, g->scope->parent);
     gscope_pop(g);
     g->indent--;
     estmt(g, "}");
@@ -1661,11 +1728,13 @@ static void gen_struct(G *g, StructDecl *s) {
         buf_puts(g->cur, "  (void)self;\n  return true;\n}\n\n");
     } else {
         buf_puts(g->cur, "  return ");
+        g->in_struct_inv = 1;
         for (int i = 0; i < s->ninvs; i++) {
             char *ce = gen_expr(g, s->invs[i]);
             if (i) buf_puts(g->cur, "\n      && ");
             buf_printf(g->cur, "(%s)", ce);
         }
+        g->in_struct_inv = 0;
         buf_puts(g->cur, ";\n}\n\n");
     }
     buf_printf(g->cur, "static LynJson *Lyn_%s__to_json(Lyn_%s *self) {\n", s->name,
@@ -1729,7 +1798,8 @@ static void gen_fn(G *g, FnDecl *f) {
         Buf esc;
         buf_init(&esc);
         cstr(&esc, txt.data ? txt.data : "requires");
-        estmt(g, "LYN_REQUIRE(%s, \"%s\", \"requires\", %s);", ce, f->name, esc.data);
+        estmt(g, "LYN_REQUIRE(%s, \"%s\", \"requires\", %s, \"%s\", %d);", ce,
+              f->name, esc.data, g->p->path ? g->p->path : "?", f->reqs[i]->line);
         buf_free(&esc);
         buf_free(&txt);
     }

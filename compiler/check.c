@@ -961,7 +961,10 @@ static Type *chk_expr(Ck *c, Expr *e) {
         case EX_FLOAT: t = ty_new(c->a, TY_FLOAT); break;
         case EX_BOOL: t = ty_new(c->a, TY_BOOL); break;
         case EX_STR:
-        case EX_INTERP: t = chk_str_expr(c, e); break;
+        case EX_INTERP:
+            t = chk_str_expr(c, e);
+            e->owned = 1;
+            break;
         case EX_IDENT: {
             Var *v = scope_lookup(c->scope, e->name);
             if (v) {
@@ -1413,7 +1416,10 @@ void check_program(Arena *a, Diags *d, Program *p) {
             scope_declare(a, c.scope, f->params[k].name, f->params[k].ty, 0, 1);
         for (int k = 0; k < f->nreqs; k++) chk_expr(&c, f->reqs[k]);
         for (int k = 0; k < f->nens; k++) {
-            scope_declare(a, c.scope, "result", f->ret, 0, 0);
+            Type *rt = f->ret;
+            if (rt && (rt->kind == TY_RESULT || rt->kind == TY_OPTION) && rt->a)
+                rt = rt->a;
+            scope_declare(a, c.scope, "result", rt, 0, 0);
             chk_expr(&c, f->ens[k]);
         }
         if (f->body)

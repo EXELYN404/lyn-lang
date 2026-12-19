@@ -403,6 +403,13 @@ static Expr *parse_primary(P *p) {
     }
 }
 
+static int is_module_name(const char *n) {
+    return !strcmp(n, "io") || !strcmp(n, "fs") || !strcmp(n, "json") ||
+           !strcmp(n, "crypto") || !strcmp(n, "db") || !strcmp(n, "http") ||
+           !strcmp(n, "ai") || !strcmp(n, "HttpServer") ||
+           !strcmp(n, "HttpResponse") || !strcmp(n, "std");
+}
+
 static Expr *parse_postfix(P *p) {
     Expr *e = parse_primary(p);
     for (;;) {
@@ -416,6 +423,31 @@ static Expr *parse_postfix(P *p) {
             const char *name = p->cur.s;
             int line = p->cur.line, col = p->cur.col;
             next(p);
+            if (e->kind == EX_IDENT && is_module_name(e->name) &&
+                p->cur.k == TK_LPAREN) {
+                Expr *call = new_expr(p, EX_CALL, line, col);
+                call->name = arena_printf(p->a, "%s.%s", e->name, name);
+                next(p);
+                Expr **args = NULL;
+                int n = 0, cap = 0;
+                while (p->cur.k != TK_RPAREN && p->cur.k != TK_EOF) {
+                    if (n == cap) {
+                        int nc = cap ? cap * 2 : 4;
+                        Expr **na =
+                            (Expr **)arena_alloc(p->a, sizeof(Expr *) * (size_t)nc);
+                        if (args) memcpy(na, args, sizeof(Expr *) * (size_t)n);
+                        args = na;
+                        cap = nc;
+                    }
+                    args[n++] = parse_expr(p);
+                    if (!accept(p, TK_COMMA)) break;
+                }
+                expect(p, TK_RPAREN, "`)`");
+                call->args = args;
+                call->nargs = n;
+                e = call;
+                continue;
+            }
             if (p->cur.k == TK_LPAREN) {
                 Expr *call = new_expr(p, EX_METHOD, line, col);
                 call->lhs = e;

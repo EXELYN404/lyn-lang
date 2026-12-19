@@ -48,12 +48,12 @@ void lyn_panic(const char *kind, const char *msg, const char *file, int line)
 void lyn_contract_fail(const char *fn, const char *clause, const char *text,
                        const char *file, int line) __attribute__((noreturn));
 
-#define LYN_REQUIRE(cond, fn, clause, text)                                    \
+#define LYN_REQUIRE(cond, fn, clause, text, file, line)                        \
     do {                                                                       \
-        if (!(cond))                                                           \
-            lyn_contract_fail((fn), (clause), (text), __FILE__, __LINE__);     \
+        if (!(cond)) lyn_contract_fail((fn), (clause), (text), (file), (line));\
     } while (0)
-#define LYN_ENSURE(cond, fn, clause, text) LYN_REQUIRE(cond, fn, clause, text)
+#define LYN_ENSURE(cond, fn, clause, text, file, line)                         \
+    LYN_REQUIRE(cond, fn, clause, text, file, line)
 
 /* ------------------------------------------------------------- values ---- */
 /* Tags used by the boxed dynamic representation (containers, Option/Result). */

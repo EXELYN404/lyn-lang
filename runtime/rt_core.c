@@ -111,7 +111,10 @@ void lyn_contract_fail(const char *fn, const char *clause, const char *text,
 void lyn_rt_init(int argc, char **argv) {
     g_argc = argc;
     g_argv = argv;
-    if (argc > 0 && argv[0]) {
+    const char *override_name = getenv("LYN_PROG_NAME");
+    if (override_name && *override_name) {
+        g_argv0 = override_name;
+    } else if (argc > 0 && argv[0]) {
         const char *slash = strrchr(argv[0], '/');
         g_argv0 = slash ? slash + 1 : argv[0];
     }

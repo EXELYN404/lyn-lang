@@ -278,6 +278,7 @@ struct Expr {
     int builtin;      /* codegen id for builtin calls, 0 = user fn */
     int is_builtin;   /* 1 when resolved to a std builtin */
     int owned;        /* cached: expression yields +1 reference */
+    const char *c_override; /* pre-materialised C expression (codegen) */
 };
 
 enum StmtKind {

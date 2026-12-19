@@ -182,7 +182,8 @@ static int cmd_build(const char *path, const char *outpath, int release, int asa
              cc, release ? "-O2 -s " : "-O1 -g ", asan ? "-fsanitize=address -g " : "",
              rt_dir, cpath, objs, out);
     int brc = run_cmd((char *const[]){"/bin/sh", "-c", cmd, NULL});
-    remove(cpath);
+    if (getenv("LYN_KEEP_C")) fprintf(stderr, "lyn: generated C kept at %s\n", cpath);
+    else remove(cpath);
     if (brc != 0) {
         fprintf(stderr, "lyn: C compilation failed\n");
         return 1;
@@ -200,6 +201,8 @@ static int cmd_run(const char *path, int argc, char **argv, int asan) {
     if (rc != 0) return rc;
     pid_t pid = fork();
     if (pid == 0) {
+        const char *base = strrchr(path, '/');
+        setenv("LYN_PROG_NAME", base ? base + 1 : path, 1);
         char **args = (char **)calloc((size_t)argc + 2, sizeof(char *));
         args[0] = out;
         for (int i = 0; i < argc; i++) args[i + 1] = argv[i];
