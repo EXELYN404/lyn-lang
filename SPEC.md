@@ -1,0 +1,336 @@
+# Lyn Language Specification — v1.0
+
+**EXELYN RESEARCH** · file extension `.lyn` · CLI binary `lyn`
+
+Lyn is a statically typed, contract-verified, compiled language engineered for
+**autonomous AI agents**. It compiles `.lyn` source to native standalone binaries
+through a small C11 compiler: `Lexer → Parser (AST) → Type & Contract Verifier →
+ARC Pass → C99 Emitter → cc`. No LLVM, no Rust toolchain, no GC.
+
+Design priorities, in order:
+
+1. **Contract-based correctness** — `requires` / `ensures` / `invariant` are
+   first-class, statically analysed where possible and proven at runtime
+   otherwise, with machine-readable diagnostics for agent self-healing loops.
+2. **Token efficiency** — minimal punctuation, interpolation, `?`, pipelines.
+3. **Deterministic memory safety** — reference counting with scope destructors;
+   no lifetime annotations.
+
+---
+
+## 1. Toolchain
+
+| Command | Behaviour |
+| --- | --- |
+| `lyn init <project>` | Creates `<project>/lyn.toml` and `<project>/src/main.lyn` |
+| `lyn run <file.lyn> [-- args]` | Compiles to a temp binary and executes it |
+| `lyn build <file.lyn> [-o out] [--release]` | Emits a native binary (`--release` = `-O2 -s`, stripped) |
+| `lyn verify <file.lyn> [--ai-json]` | Type + contract verification only; no code generation |
+| `lyn fmt <file.lyn> [--check]` | Deterministic canonical formatting |
+| `lyn version` / `lyn help` | Toolchain info |
+
+`lyn verify --ai-json` prints one JSON document to stdout:
+
+```json
+{
+  "tool": "lyn", "version": "1.0.0", "file": "src/main.lyn",
+  "ok": false, "errors": 1, "warnings": 0,
+  "diagnostics": [
+    {
+      "code": "E2003", "severity": "error", "kind": "contract_call_violation",
+      "message": "precondition of `transfer_credits` may be violated: requires amount > 0, got amount = -5",
+      "line": 14, "col": 5, "end_line": 14, "end_col": 41,
+      "symbol": "transfer_credits",
+      "hint": "pass amount > 0 or relax the precondition",
+      "context": { "requires": "amount > 0", "argument": "amount", "value": "-5" }
+    }
+  ]
+}
+```
+
+Exit codes: `0` ok · `1` toolchain/IO error · `2` compile or verify failure ·
+`3` runtime contract violation · `4` runtime panic (bounds, div-by-zero, unwrap).
+
+Runtime contract violations print a structured line to stderr and exit `3`:
+
+```
+lyn: contract violation: requires `amount > 0` in fn transfer_credits (src/main.lyn:12)
+```
+
+---
+
+## 2. Lexical structure
+
+* Line comments `// …`, block comments `/* … */` (non-nesting).
+* Identifiers `[A-Za-z_][A-Za-z0-9_]*`.
+* Integers: `123`, `1_000`, `0xFF`, `0b1010`. 64-bit signed, wrapping on overflow.
+* Floats: `1.5`, `1e9`, `2.5e-3`.
+* Strings: `"text"` with escapes `\n \t \r \" \\ \{ \0` and **interpolation**
+  `{expr}`. A literal brace is written `\{` / `\}`.
+* Raw strings: `r"…"`, `r#"…"#`, `r##"…"##` (up to 8 `#`). No escapes, no
+  interpolation.
+* Operators: `+ - * / % == != < <= > >= && || ! = += -= *= /= -> => |> ? . , : ;`
+  `( ) [ ] { } ..`
+* Newlines are insignificant; statements are newline- or `;`-separated.
+
+---
+
+## 3. Types
+
+| Type | Meaning |
+| --- | --- |
+| `int` | signed 64-bit integer |
+| `float` | IEEE-754 double |
+| `str` | immutable reference-counted UTF-8 string |
+| `bool` | `true` / `false` |
+| `void` | absence of a value |
+| `List<T>` | growable array |
+| `Map<K,V>` | hash map; `K` ∈ {`str`, `int`} |
+| `Option<T>` | `some(v)` or `none()` |
+| `Result<T>` | `ok(v)` or `err(message: str)` |
+| `HttpRequest`, `HttpResponse` | builtin handles from `std.net.http` |
+| `Name` | user struct |
+
+`int` widens to `float` implicitly in arithmetic and calls. No other implicit
+conversions. `null` does not exist.
+
+---
+
+## 4. Declarations
+
+```lyn
+import std.io
+import std.net.http
+
+const MAX_QUOTA: int = 100_000
+
+struct ApiKey {
+    id: str
+    quota: int = 1000          // default value
+    invariant quota >= 0       // checked on construction and on field mutation
+}
+
+fn transfer_credits(balance: int, amount: int) -> Result<int>
+    requires amount > 0
+    requires balance >= amount
+    ensures result >= 0
+{
+    return ok(balance - amount)
+}
+```
+
+* `requires` — precondition, evaluated on entry.
+* `ensures` — postcondition, evaluated before every `return`; `result` binds the
+  returned value. `old(expr)` is not supported in v1.
+* `invariant` — struct predicate over fields, enforced after construction and
+  after each field assignment on that struct.
+* Contract expressions are `bool`, may reference parameters (and `result` in
+  `ensures`), `const`s, and struct fields.
+* A function whose body never returns on some path and has a non-`void` return
+  type is a compile error (`E3010 missing_return`).
+
+---
+
+## 5. Statements
+
+```lyn
+let x = 10                     // immutable
+let mut count: int = 0         // mutable, explicit type
+count += 1                     // += -= *= /= also on fields and indices
+if cond { … } else if cond { … } else { … }
+while cond { … }
+for item in list { … }         // iterate List<T>
+for i in 0..n { … }            // i in [0, n)
+match value {
+    0 => { … }
+    1 | 2 => { … }
+    "ok" => { … }
+    _ => { … }
+}
+return expr
+break
+continue
+expr                           // expression statement (calls)
+```
+
+`match` arms support integer, string, boolean literals, `|` alternatives,
+range patterns `a..b`, `ok(x)`, `err(x)`, `some(x)`, `none`, and `_`.
+Arms are blocks `{ … }` or single expressions.
+
+---
+
+## 6. Expressions
+
+| Form | Example |
+| --- | --- |
+| literal | `42`, `3.14`, `"hi"`, `true` |
+| interpolation | `"Agent {id} status: {status}"` |
+| list | `[1, 2, 3]`, `[]` |
+| struct literal | `ApiKey { id: "k1", quota: 5 }` (omitted fields use defaults) |
+| call | `sha256(data)` |
+| method | `list.push(x)`, `s.len()`, `r.unwrap()` |
+| field | `key.quota` |
+| index | `list[0]`, `m["k"]` |
+| unary | `-x`, `!ok` |
+| binary | `a + b`, `a && b`, `a == b` |
+| pipeline | `data \|> filter(positive) \|> map(double)` |
+| lambda | `\|x: int\| x * 2` (non-capturing) |
+| error propagation | `let user = db.get_user(id)?` |
+| ternary-free | use `if` expressions: `let n = if ok { 1 } else { 0 }` |
+
+**Pipeline semantics:** `value |> f(a, b)` ≡ `f(value, a, b)`; the piped value
+becomes the **first** argument. Chains associate left.
+
+**Precedence** (loosest → tightest): `|>` · `||` · `&&` · `== !=` · `< <= > >=` ·
+`..` · `+ -` · `* / %` · unary `- !` · postfix `. [] ()` · primary.
+
+---
+
+## 7. Memory model
+
+Every heap value (`str`, `List`, `Map`, `Option`, `Result`, struct instance,
+runtime handle) carries a 64-bit reference count.
+
+* Locals own one reference; released at end of scope, including on `return`,
+  `break`, and `continue`.
+* Function arguments are **borrowed**; returns are **owned**.
+* Storing into a container or struct field retains.
+* Cycles are impossible in v1: structs cannot contain themselves except through
+  `List<Self>`… which is rejected (`E3020 recursive_value_type`). All values are
+  trees, so refcounting is complete: **zero leaks, zero use-after-free**.
+
+---
+
+## 8. Standard library
+
+Modules are built into the runtime; `import` makes their namespace available.
+
+### `std.io`
+`io.print(v)` `io.println(v)` `io.eprintln(v)` `io.read_line() -> Option<str>`
+`io.read_file(p) -> Result<str>` `io.args() -> List<str>` `io.env(k) -> Option<str>`
+`io.exit(code: int)`
+
+### `std.fs`
+`fs.read(p) -> Result<str>` `fs.write(p, s) -> Result<bool>` `fs.append(p, s) -> Result<bool>`
+`fs.exists(p) -> bool` `fs.remove(p) -> Result<bool>` `fs.list(p) -> Result<List<str>>`
+`fs.mkdir(p) -> Result<bool>`
+
+### `std.json`
+`json.encode(v) -> str` `json.decode(s) -> Result<Json>`
+`json.get(v, path) -> Option<str>` `json.get_int(v, path) -> Option<int>`
+`json.get_bool(v, path) -> Option<bool>` `json.get_list(v, path) -> List<Json>`
+`json.str(v)`, `json.int(v)`, `json.bool(v)`, `json.kind(v) -> str`
+`json.object() -> Json`, `json.set(v, key, value)`, `json.push(v, value)`
+`json.parse_or(s, fallback) -> Json`
+
+### `std.crypto`
+`crypto.sha256(s) -> str` (hex) `crypto.hmac_sha256(k, m) -> str`
+`crypto.random_token(bytes: int) -> str` (hex) `crypto.uuid() -> str`
+`crypto.constant_eq(a, b) -> bool`
+
+### `std.db.sqlite`
+Persistent embedded engine: write-ahead log + in-memory index + snapshot
+compaction. Records are JSON objects keyed by `id`.
+
+`db.open(path) -> Result<Db>` `db.insert(db, table, doc: Json) -> str` (returns id)
+`db.get(db, table, id) -> Option<Json>` `db.all(db, table) -> List<Json>`
+`db.update(db, table, id, doc) -> bool` `db.delete(db, table, id) -> bool`
+`db.find(db, table, field, value) -> Option<Json>` `db.count(db, table) -> int`
+`db.flush(db)` `db.close(db)`
+
+### `std.net.http`
+`http.server() -> HttpServer`
+`http.route(srv, method, pattern, handler: fn(HttpRequest) -> HttpResponse)`
+  — pattern segments starting with `:` are path params (`/api/agents/:id`)
+`http.static(srv, prefix, dir)` — serve files from `dir` under `prefix`
+`http.json(status: int, body: str) -> HttpResponse`
+`http.text(status, body)`, `http.html(status, body)`, `http.redirect(url)`
+`http.sse(events: List<str>) -> HttpResponse` — `text/event-stream`, one
+  `data:` frame per element, flushed incrementally
+`http.serve(srv, port: int) -> Result<bool>` — thread pool, keep-alive, blocking
+`req.method`, `req.path`, `req.body`, `req.header(name) -> str`,
+`req.query(name) -> Option<str>`, `req.param(name) -> Option<str>`
+`http.cors(resp, origin)`
+
+### `std.ai`
+`ai.tool(name, description, params: Json) -> Json` — JSON-schema tool descriptor
+`ai.call(name, args: Json) -> Json` — `{ "tool": …, "arguments": … }`
+`ai.result(name, ok: bool, output: str) -> Json`
+`ai.validate_args(args: Json, required: List<str>) -> Result<bool>`
+`ai.extract_json(text) -> Result<Json>` — pulls the first balanced JSON object
+`ai.repair(diag: str) -> str` — turns a diagnostic into a self-healing prompt
+
+---
+
+## 9. Contracts and the verifier
+
+The verifier (`lyn verify`) performs, in order:
+
+1. **Name resolution & types** — undefined symbols, arity, type mismatches,
+   mutability, missing returns.
+2. **Constant folding** — every contract expression is folded with integer
+   interval arithmetic (`[lo, hi]`) over `const`s and literal arguments.
+3. **Precondition satisfiability** — a `requires` that folds to `false` is
+   `E2001` (function can never be called).
+4. **Call-site checking** — for each call whose arguments fold to constants and
+   whose callee preconditions fold to a decidable interval, a violation is
+   `E2003`, with `context.value` naming the offending argument.
+5. **Postcondition reachability** — an `ensures` that folds to `false` for every
+   path is `E2002`; one that folds to `true` is a `W2001` (vacuous).
+6. **Invariant checking** — `invariant` must be `bool` over declared fields
+   (`E2005`), and a literal-constructed struct that violates its own invariant
+   is `E2004`.
+7. **Proof guard injection** — every unproven contract is emitted as a runtime
+   assertion in the generated C (`LYN_CONTRACT`), so the guarantee holds at
+   runtime even when static analysis is inconclusive.
+
+Diagnostic codes: `E1xxx` lexical/syntax, `E2xxx` contract, `E3xxx` type/semantic.
+
+---
+
+## 10. Grammar (EBNF)
+
+```ebnf
+program     = { import | const | struct | fn } ;
+import      = "import" dotted ;
+const       = "const" ident ":" type "=" expr ;
+struct      = "struct" ident "{" { field | invariant } "}" ;
+field       = ident ":" type [ "=" expr ] ;
+invariant   = "invariant" expr ;
+fn          = "fn" ident "(" [ params ] ")" [ "->" type ] { contract } block ;
+contract    = ( "requires" | "ensures" ) expr ;
+params      = param { "," param } ;
+param       = ident ":" type ;
+
+type        = "int" | "float" | "str" | "bool" | "void" | "HttpRequest"
+            | "HttpResponse" | ident [ "<" type { "," type } ">" ] ;
+
+block       = "{" { stmt } "}" ;
+stmt        = let | assign | if | while | for | match | ret | brk | cont | expr_stmt ;
+let         = "let" [ "mut" ] ident [ ":" type ] "=" expr ;
+assign      = lvalue ( "=" | "+=" | "-=" | "*=" | "/=" ) expr ;
+if          = "if" expr block [ "else" ( if | block ) ] ;
+while       = "while" expr block ;
+for         = "for" ident "in" ( expr ".." expr | expr ) block ;
+match       = "match" expr "{" { arm } "}" ;
+arm         = pattern { "|" pattern } "=>" ( block | expr ) [ "," ] ;
+pattern     = "_" | literal | literal ".." literal | ident "(" ident ")"
+            | "ok" "(" ident ")" | "err" "(" ident ")" | "some" "(" ident ")" | "none" ;
+ret         = "return" [ expr ] ;
+brk         = "break" ; cont = "continue" ;
+expr_stmt   = expr ;
+
+expr        = pipeline ;
+pipeline    = logic { "|>" logic } ;
+logic       = equality { ( "&&" | "||" ) equality } ;
+equality    = compare { ( "==" | "!=" ) compare } ;
+compare     = range { ( "<" | "<=" | ">" | ">=" ) range } ;
+range       = term [ ".." term ] ;
+term        = factor { ( "+" | "-" ) factor } ;
+factor      = unary { ( "*" | "/" | "%" ) unary } ;
+unary       = [ "-" | "!" ] postfix ;
+postfix     = primary { "." ident [ "(" args ")" ] | "[" expr "]" | "(" args ")" | "?" } ;
+primary     = literal | ident | list | struct_lit | lambda | "(" expr ")" | if_expr ;
+lambda      = "|" [ param { "," param } ] "|" expr ;
+if_expr     = "if" expr block "else" block ;
+```

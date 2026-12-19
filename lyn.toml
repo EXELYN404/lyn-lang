@@ -1,0 +1,10 @@
+[package]
+name = "lyn-lang"
+version = "1.0.0"
+authors = ["EXELYN RESEARCH"]
+license = "Apache-2.0"
+edition = "2026"
+
+[build]
+opt = "O2"
+cc = "cc"

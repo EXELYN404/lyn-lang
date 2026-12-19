@@ -1,0 +1,16 @@
+.build/
+dist/
+*.o
+*.a
+*.so
+*.dylib
+*.out
+lyn
+/tmp/
+.lyncache/
+__pycache__/
+*.pyc
+data/
+*.db
+*.wal
+.DS_Store
