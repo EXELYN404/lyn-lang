@@ -1056,3 +1056,179 @@ static Type *block_value_type(Ck *c, Stmt *s) {
     c->scope = outer;
     return t;
 }
+
+/* ---------------------------------------------------------- statements --- */
+static int stmt_returns(Stmt *s) {
+    if (!s) return 0;
+    switch (s->kind) {
+        case ST_RETURN: return 1;
+        case ST_BLOCK:
+            for (int i = 0; i < s->nstmts; i++)
+                if (stmt_returns(s->stmts[i])) return 1;
+            return 0;
+        case ST_IF:
+            if (!s->else_s) return 0;
+            return stmt_returns(s->then_s) && stmt_returns(s->else_s);
+        case ST_MATCH: {
+            int has_wild = 0;
+            for (int i = 0; i < s->narms; i++)
+                for (int k = 0; k < s->arms[i].npats; k++)
+                    if (s->arms[i].pats[k].kind == 0 || s->arms[i].pats[k].kind == 9)
+                        has_wild = 1;
+            if (!has_wild) return 0;
+            for (int i = 0; i < s->narms; i++)
+                if (!stmt_returns(s->arms[i].body)) return 0;
+            return 1;
+        }
+        default: return 0;
+    }
+}
+
+static void chk_assign(Ck *c, Stmt *s) {
+    Type *target = chk_expr(c, s->target);
+    Type *val = chk_expr(c, s->value);
+    if (s->target->kind == EX_IDENT) {
+        if (!s->target->var)
+            ck_err(c, s->target, "E3019", "immutable",
+                   arena_printf(c->a, "cannot assign to `%s`", s->target->name),
+                   "declare it with `let mut`", s->target->name);
+        else if (!s->target->var->mut)
+            ck_err(c, s->target, "E3019", "immutable",
+                   arena_printf(c->a,
+                                "cannot assign to immutable `%s`; declare it with "
+                                "`let mut`",
+                                s->target->name),
+                   "use `let mut` for mutable bindings", s->target->name);
+    } else if (s->target->kind != EX_FIELD && s->target->kind != EX_INDEX) {
+        ck_err(c, s->target, "E3020", "not_assignable",
+               "the left side of an assignment must be a variable, field or index",
+               NULL, NULL);
+    }
+    if (!strcmp(s->op, "=")) {
+        if (!assignable(target, val))
+            ck_err(c, s->value, "E3004", "type_mismatch",
+                   arena_printf(c->a, "cannot assign `%s` to `%s`", type_repr(c, val),
+                                type_repr(c, target)),
+                   NULL, NULL);
+        return;
+    }
+    if (!type_is_num(target) && !(target->kind == TY_STR && !strcmp(s->op, "+=")))
+        ck_err(c, s->value, "E3004", "type_mismatch",
+               arena_printf(c->a, "operator `%s` needs a numeric target", s->op), NULL,
+               NULL);
+    else if (!assignable(target, val))
+        ck_err(c, s->value, "E3004", "type_mismatch",
+               arena_printf(c->a, "operator `%s` cannot combine `%s` with `%s`",
+                            s->op, type_repr(c, target), type_repr(c, val)),
+               NULL, NULL);
+}
+
+static void chk_stmt(Ck *c, Stmt *s) {
+    if (!s) return;
+    switch (s->kind) {
+        case ST_LET: {
+            Type *declared = s->ty ? chk_type(c, s->ty, s->line, s->col) : NULL;
+            Type *init = s->init ? chk_expr(c, s->init) : NULL;
+            Type *ty = declared;
+            if (!ty) {
+                if (!init) {
+                    ck_err_at(c, s->line, s->col, "E3021", "missing_type",
+                              arena_printf(c->a,
+                                           "`%s` needs a type annotation because it "
+                                           "has no initialiser",
+                                           s->name),
+                              "write `let x: int = 0`", s->name, NULL);
+                    ty = ty_new(c->a, TY_ANY);
+                } else {
+                    ty = init;
+                }
+            } else if (init && !assignable(ty, init)) {
+                ck_err_at(c, s->line, s->col, "E3004", "type_mismatch",
+                          arena_printf(c->a,
+                                       "`%s` is declared `%s` but initialised with `%s`",
+                                       s->name, type_repr(c, ty), type_repr(c, init)),
+                          NULL, s->name, NULL);
+            }
+            s->ty = ty;
+            if (scope_lookup_local(c->scope, s->name))
+                ck_err_at(c, s->line, s->col, "E3022", "duplicate_binding",
+                          arena_printf(c->a,
+                                       "`%s` is already declared in this scope",
+                                       s->name),
+                          "use a different name", s->name, NULL);
+            scope_declare(c->a, c->scope, s->name, ty, s->mut, 0);
+            break;
+        }
+        case ST_ASSIGN: chk_assign(c, s); break;
+        case ST_EXPR: chk_expr(c, s->expr); break;
+        case ST_IF: {
+            Type *cond = chk_expr(c, s->cond);
+            if (cond->kind != TY_BOOL && cond->kind != TY_ERR)
+                ck_err(c, s->cond, "E3004", "type_mismatch",
+                       "`if` condition must be `bool`", NULL, NULL);
+            Scope *outer = c->scope;
+            c->scope = scope_new(c->a, outer);
+            for (int i = 0; i < s->then_s->nstmts; i++)
+                chk_stmt(c, s->then_s->stmts[i]);
+            c->scope = outer;
+            if (s->else_s) {
+                c->scope = scope_new(c->a, outer);
+                if (s->else_s->kind == ST_BLOCK) {
+                    for (int i = 0; i < s->else_s->nstmts; i++)
+                        chk_stmt(c, s->else_s->stmts[i]);
+                } else {
+                    chk_stmt(c, s->else_s);
+                }
+                c->scope = outer;
+            }
+            break;
+        }
+        case ST_WHILE: {
+            Type *cond = chk_expr(c, s->cond);
+            if (cond->kind != TY_BOOL && cond->kind != TY_ERR)
+                ck_err(c, s->cond, "E3004", "type_mismatch",
+                       "`while` condition must be `bool`", NULL, NULL);
+            Scope *outer = c->scope;
+            c->scope = scope_new(c->a, outer);
+            c->loop_depth++;
+            for (int i = 0; i < s->then_s->nstmts; i++)
+                chk_stmt(c, s->then_s->stmts[i]);
+            c->loop_depth--;
+            c->scope = outer;
+            break;
+        }
+        case ST_FOR: {
+            Scope *outer = c->scope;
+            c->scope = scope_new(c->a, outer);
+            Type *elem = NULL;
+            if (s->is_range) {
+                Type *lo = chk_expr(c, s->lo);
+                Type *hi = chk_expr(c, s->hi);
+                if (lo->kind != TY_INT && lo->kind != TY_ERR)
+                    ck_err(c, s->lo, "E3004", "type_mismatch",
+                           "range bounds must be `int`", NULL, NULL);
+                if (hi->kind != TY_INT && hi->kind != TY_ERR)
+                    ck_err(c, s->hi, "E3004", "type_mismatch",
+                           "range bounds must be `int`", NULL, NULL);
+                elem = ty_new(c->a, TY_INT);
+            } else {
+                Type *it = chk_expr(c, s->iter);
+                if (it->kind == TY_LIST) elem = it->a ? it->a : ty_new(c->a, TY_ANY);
+                else if (it->kind == TY_STR) elem = ty_new(c->a, TY_STR);
+                else {
+                    if (it->kind != TY_ERR)
+                        ck_err(c, s->iter, "E3004", "type_mismatch",
+                               arena_printf(c->a, "`for` expects a List, found `%s`",
+                                            type_repr(c, it)),
+                               NULL, NULL);
+                    elem = ty_new(c->a, TY_ANY);
+                }
+            }
+            scope_declare(c->a, c->scope, s->var, elem, 0, 0);
+            c->loop_depth++;
+            for (int i = 0; i < s->then_s->nstmts; i++)
+                chk_stmt(c, s->then_s->stmts[i]);
+            c->loop_depth--;
+            c->scope = outer;
+            break;
+        }

@@ -432,6 +432,7 @@ char *gen_program(Arena *a, Program *p, Diags *d);
 
 /* ------------------------------------------------------------- formatter - */
 void fmt_program(Arena *a, Program *p, Buf *out);
+void fmt_expr(Arena *a, Buf *out, Expr *e);
 
 /* --------------------------------------------------------------- helpers - */
 char *read_file(const char *path, size_t *len);
