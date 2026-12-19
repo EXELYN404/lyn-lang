@@ -732,6 +732,15 @@ static void sb_need(LynSb *sb, size_t n) {
     sb->buf = (char *)realloc(sb->buf, sb->cap);
 }
 
+void lyn_sb_put_c(LynSb *sb, const char *s) {
+    if (!sb || !s) return;
+    size_t n = strlen(s);
+    sb_need(sb, n);
+    memcpy(sb->buf + sb->len, s, n);
+    sb->len += n;
+    sb->buf[sb->len] = 0;
+}
+
 void lyn_sb_put_s(LynSb *sb, LynStr *owned) {
     if (!sb) return;
     if (owned) {
@@ -957,22 +966,26 @@ LynList *lyn_str_split(LynStr *s, LynStr *sep) {
     LynList *l = lyn_list_new(LYN_TAG_PTR);
     if (!s) return l;
     if (!sep || sep->len == 0) {
-        lyn_list_push(l, lyn_val_ptr(lyn_str_newn(s->data, (size_t)s->len)));
+        LynStr *piece = lyn_str_newn(s->data, (size_t)s->len);
+        lyn_list_push(l, lyn_val_ptr(piece));
+        lyn_release_(piece);
         return l;
     }
     int64_t start = 0;
     for (int64_t i = 0; i + sep->len <= s->len;) {
         if (memcmp(s->data + i, sep->data, (size_t)sep->len) == 0) {
-            lyn_list_push(l, lyn_val_ptr(
-                                 lyn_str_newn(s->data + start, (size_t)(i - start))));
+            LynStr *piece = lyn_str_newn(s->data + start, (size_t)(i - start));
+            lyn_list_push(l, lyn_val_ptr(piece));
+            lyn_release_(piece);
             i += sep->len;
             start = i;
         } else {
             i++;
         }
     }
-    lyn_list_push(
-        l, lyn_val_ptr(lyn_str_newn(s->data + start, (size_t)(s->len - start))));
+    LynStr *tail = lyn_str_newn(s->data + start, (size_t)(s->len - start));
+    lyn_list_push(l, lyn_val_ptr(tail));
+    lyn_release_(tail);
     return l;
 }
 

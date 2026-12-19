@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Round 2: build every run-mode test with AddressSanitizer and require zero
+leaks and zero memory errors."""
+import os
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LYN = os.environ.get("LYN", os.path.join(ROOT, "lyn"))
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+from run_tests import parse_header, TESTDIR  # noqa: E402
+
+
+def main():
+    work = os.path.join(ROOT, ".build", "asan")
+    os.makedirs(work, exist_ok=True)
+    files = sorted(f for f in os.listdir(TESTDIR) if f.endswith(".lyn"))
+    passed = failed = 0
+    for f in files:
+        meta, src = parse_header(os.path.join(TESTDIR, f))
+        if meta["mode"] != "run":
+            continue
+        prog = os.path.join(work, f)
+        with open(prog, "w", encoding="utf-8") as fh:
+            fh.write(src)
+        binary = os.path.join(work, f[:-4])
+        build = subprocess.run([LYN, "build", prog, "-o", binary, "--asan"],
+                               capture_output=True, text=True)
+        if build.returncode != 0:
+            failed += 1
+            print("FAIL %s (build)" % f)
+            print(build.stderr[:600])
+            continue
+        # contract violations abort on purpose; live objects at exit() are not
+        # leaks, so leak detection is disabled for those cases
+        opts = "detect_leaks=0" if meta["exit"] == 3 else "detect_leaks=1"
+        run = subprocess.run([binary], capture_output=True, text=True,
+                             env=dict(os.environ, ASAN_OPTIONS=opts))
+        bad = []
+        if meta["exit"] != 3 and ("LeakSanitizer" in run.stderr or
+                                  "AddressSanitizer" in run.stderr):
+            bad.append("sanitizer report")
+        if run.returncode != meta["exit"]:
+            bad.append("exit %d != %d" % (run.returncode, meta["exit"]))
+        if bad:
+            failed += 1
+            print("FAIL %s: %s" % (f, ", ".join(bad)))
+            print(run.stderr[:900])
+        else:
+            passed += 1
+            print("ok   %s" % f)
+    print("\nASAN: %d passed, %d failed" % (passed, failed))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

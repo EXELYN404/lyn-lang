@@ -1,0 +1,16 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: hello lyn
+import std.io
+fn label(name: str, version: int) -> str
+    requires version > 0
+    ensures result.len() > 0
+{
+    let prefix = "hello "
+    return prefix + name
+}
+fn main() -> int {
+    let out = label("lyn", 3)
+    io.println(out)
+    return 0
+}

@@ -234,6 +234,7 @@ typedef struct LynSb {
 
 LynSb *lyn_sb_new(void);
 void lyn_sb_put_s(LynSb *sb, LynStr *owned); /* consumes the reference */
+void lyn_sb_put_c(LynSb *sb, const char *s);
 void lyn_sb_put_i(LynSb *sb, int64_t v);
 void lyn_sb_put_f(LynSb *sb, double v);
 void lyn_sb_put_b(LynSb *sb, bool v);
