@@ -1,0 +1,1058 @@
+/* check.c — type checker, contract verifier, static analysis. */
+#include "lyn.h"
+
+typedef struct {
+    Arena *a;
+    Diags *d;
+    Program *p;
+    Scope *scope;
+    FnDecl *fn;
+    int loop_depth;
+    int errors;
+} Ck;
+
+static Type *chk_expr(Ck *c, Expr *e);
+static void chk_stmt(Ck *c, Stmt *s);
+static Type *chk_type(Ck *c, Type *t, int line, int col);
+static Type *builtin_ret(Ck *c, Expr *e);
+static Type *block_value_type(Ck *c, Stmt *s);
+
+static Type *ty_new(Arena *a, TypeKind k) {
+    Type *t = (Type *)arena_alloc(a, sizeof(Type));
+    t->kind = k;
+    return t;
+}
+
+static Type *ty_generic(Ck *c, TypeKind k, Type *inner) {
+    Type *t = ty_new(c->a, k);
+    t->a = inner;
+    return t;
+}
+
+int type_eq(Type *a, Type *b) {
+    if (!a || !b) return 0;
+    if (a->kind == TY_ANY || b->kind == TY_ANY) return 1;
+    if (a->kind != b->kind) return 0;
+    switch (a->kind) {
+        case TY_LIST:
+        case TY_OPTION:
+        case TY_RESULT: return type_eq(a->a, b->a);
+        case TY_MAP: return type_eq(a->a, b->a) && type_eq(a->b, b->b);
+        case TY_STRUCT:
+            if (a->st && b->st) return a->st == b->st;
+            return a->name && b->name && strcmp(a->name, b->name) == 0;
+        default: return 1;
+    }
+}
+
+int type_is_ref(Type *t) {
+    if (!t) return 0;
+    switch (t->kind) {
+        case TY_STR:
+        case TY_LIST:
+        case TY_MAP:
+        case TY_OPTION:
+        case TY_RESULT:
+        case TY_STRUCT:
+        case TY_JSON:
+        case TY_DB:
+        case TY_SERVER:
+        case TY_HTTPREQ:
+        case TY_HTTPRESP: return 1;
+        default: return 0;
+    }
+}
+
+int type_tag(Type *t) {
+    if (!t) return 0;
+    switch (t->kind) {
+        case TY_INT: return 1;
+        case TY_FLOAT: return 2;
+        case TY_BOOL: return 3;
+        case TY_VOID: return 0;
+        default: return 4;
+    }
+}
+
+int type_is_num(Type *t) {
+    return t && (t->kind == TY_INT || t->kind == TY_FLOAT);
+}
+
+const char *type_name(Type *t) {
+    if (!t) return "?";
+    switch (t->kind) {
+        case TY_VOID: return "void";
+        case TY_INT: return "int";
+        case TY_FLOAT: return "float";
+        case TY_STR: return "str";
+        case TY_BOOL: return "bool";
+        case TY_LIST: return "List";
+        case TY_MAP: return "Map";
+        case TY_OPTION: return "Option";
+        case TY_RESULT: return "Result";
+        case TY_JSON: return "Json";
+        case TY_DB: return "Db";
+        case TY_SERVER: return "HttpServer";
+        case TY_HTTPREQ: return "HttpRequest";
+        case TY_HTTPRESP: return "HttpResponse";
+        case TY_FN: return "Fn";
+        case TY_ANY: return "any";
+        default: return t->name ? t->name : "?";
+    }
+}
+
+static const char *type_repr(Ck *c, Type *t) {
+    if (!t) return "?";
+    switch (t->kind) {
+        case TY_LIST: return arena_printf(c->a, "List<%s>", type_repr(c, t->a));
+        case TY_OPTION: return arena_printf(c->a, "Option<%s>", type_repr(c, t->a));
+        case TY_RESULT: return arena_printf(c->a, "Result<%s>", type_repr(c, t->a));
+        case TY_MAP:
+            return arena_printf(c->a, "Map<%s, %s>", type_repr(c, t->a),
+                                type_repr(c, t->b));
+        default: return type_name(t);
+    }
+}
+
+Scope *scope_new(Arena *a, Scope *parent) {
+    Scope *s = (Scope *)arena_alloc(a, sizeof(Scope));
+    s->parent = parent;
+    return s;
+}
+
+Var *scope_declare(Arena *a, Scope *s, const char *name, Type *ty, int mut,
+                   int is_param) {
+    if (s->n == s->cap) {
+        int nc = s->cap ? s->cap * 2 : 8;
+        Var *nv = (Var *)arena_alloc(a, sizeof(Var) * (size_t)nc);
+        if (s->vars) memcpy(nv, s->vars, sizeof(Var) * (size_t)s->n);
+        s->vars = nv;
+        s->cap = nc;
+    }
+    Var *v = &s->vars[s->n++];
+    v->name = name;
+    v->ty = ty;
+    v->mut = mut;
+    v->is_param = is_param;
+    return v;
+}
+
+Var *scope_lookup(Scope *s, const char *name) {
+    for (Scope *cur = s; cur; cur = cur->parent)
+        for (int i = cur->n - 1; i >= 0; i--)
+            if (strcmp(cur->vars[i].name, name) == 0) return &cur->vars[i];
+    return NULL;
+}
+
+static Var *scope_lookup_local(Scope *s, const char *name) {
+    if (!s) return NULL;
+    for (int i = s->n - 1; i >= 0; i--)
+        if (strcmp(s->vars[i].name, name) == 0) return &s->vars[i];
+    return NULL;
+}
+
+static void ck_err(Ck *c, Expr *e, const char *code, const char *kind,
+                   const char *msg, const char *hint, const char *symbol) {
+    diag_add(c->d, code, kind, 1, e ? e->line : 0, e ? e->col : 0,
+             e ? e->line : 0, e ? e->end_col : 0, msg, hint, symbol, NULL);
+    c->errors++;
+}
+
+static void ck_err_at(Ck *c, int line, int col, const char *code,
+                      const char *kind, const char *msg, const char *hint,
+                      const char *symbol, const char *ctx) {
+    diag_add(c->d, code, kind, 1, line, col, line, col + 1, msg, hint, symbol,
+             ctx);
+    c->errors++;
+}
+
+static StructDecl *find_struct(Program *p, const char *name) {
+    for (int i = 0; i < p->nstructs; i++)
+        if (strcmp(p->structs[i]->name, name) == 0) return p->structs[i];
+    return NULL;
+}
+
+static FnDecl *find_fn(Program *p, const char *name) {
+    for (int i = 0; i < p->nfns; i++)
+        if (strcmp(p->fns[i]->name, name) == 0) return p->fns[i];
+    return NULL;
+}
+
+static ConstDecl *find_const(Program *p, const char *name) {
+    for (int i = 0; i < p->nconsts; i++)
+        if (strcmp(p->consts[i]->name, name) == 0) return p->consts[i];
+    return NULL;
+}
+
+static FieldDecl *find_field(StructDecl *s, const char *name) {
+    for (int i = 0; i < s->nfields; i++)
+        if (strcmp(s->fields[i].name, name) == 0) return &s->fields[i];
+    return NULL;
+}
+
+static Type *chk_type(Ck *c, Type *t, int line, int col) {
+    if (!t) return ty_new(c->a, TY_VOID);
+    switch (t->kind) {
+        case TY_STRUCT: {
+            StructDecl *s = find_struct(c->p, t->name);
+            if (!s) {
+                ck_err_at(c, line, col, "E3002", "unknown_type",
+                          arena_printf(c->a, "unknown type `%s`", t->name),
+                          "declare the struct or use a builtin type", t->name, NULL);
+                return ty_new(c->a, TY_ERR);
+            }
+            t->st = s;
+            return t;
+        }
+        case TY_LIST:
+        case TY_OPTION:
+        case TY_RESULT:
+            t->a = chk_type(c, t->a, line, col);
+            return t;
+        case TY_MAP:
+            t->a = chk_type(c, t->a, line, col);
+            t->b = chk_type(c, t->b, line, col);
+            if (t->a->kind != TY_STR && t->a->kind != TY_INT && t->a->kind != TY_ANY)
+                ck_err_at(c, line, col, "E3003", "bad_map_key",
+                          "Map keys must be `str` or `int`", NULL, NULL, NULL);
+            return t;
+        default: return t;
+    }
+}
+
+Type *type_named(Arena *a, Program *p, const char *name) {
+    Type *t = ty_new(a, TY_STRUCT);
+    t->name = name;
+    t->st = find_struct(p, name);
+    return t;
+}
+
+static int assignable(Type *dst, Type *src) {
+    if (!dst || !src) return 1;
+    if (dst->kind == TY_ERR || src->kind == TY_ERR) return 1;
+    if (dst->kind == TY_ANY || src->kind == TY_ANY) return 1;
+    if (type_eq(dst, src)) return 1;
+    if (dst->kind == TY_FLOAT && src->kind == TY_INT) return 1;
+    return 0;
+}
+
+/* ------------------------------------------------------------ builtins --- */
+typedef struct {
+    const char *name;
+    int nparams;
+} BSpec;
+
+static const BSpec BUILTINS[] = {
+    {"io.print", 1},          {"io.println", 1},        {"io.eprintln", 1},
+    {"io.read_line", 0},      {"io.args", 0},           {"io.env", 1},
+    {"io.exit", 1},           {"fs.read_text", 1},      {"fs.write_text", 2},
+    {"fs.append_text", 2},    {"fs.exists", 1},         {"fs.remove", 1},
+    {"fs.list_dir", 1},       {"fs.mkdir", 1},          {"fs.read", 1},
+    {"fs.write", 2},          {"fs.append", 2},         {"fs.list", 1},
+    {"json.encode", 1},       {"json.decode", 1},       {"json.parse_or", 2},
+    {"json.get", 2},          {"json.get_int", 2},      {"json.get_bool", 2},
+    {"json.get_list", 2},     {"json.str", 1},          {"json.int", 1},
+    {"json.bool", 1},         {"json.kind", 1},         {"json.object", 0},
+    {"json.list", 0},         {"json.set", 3},          {"json.set_str", 3},
+    {"json.set_int", 3},      {"json.set_bool", 3},     {"json.push", 2},
+    {"json.len", 1},          {"json.encode_map", 1},   {"json.parse_object", 1},
+    {"json.get_str", 2},      {"crypto.sha256", 1},     {"crypto.hmac_sha256", 2},
+    {"crypto.random_token", 1}, {"crypto.random_hex", 1}, {"crypto.uuid", 0},
+    {"crypto.constant_eq", 2}, {"db.open", 1},          {"db.insert", 3},
+    {"db.get", 3},            {"db.all", 2},            {"db.update", 4},
+    {"db.delete", 3},         {"db.find", 4},           {"db.count", 2},
+    {"db.flush", 1},          {"db.close", 1},          {"db.exec", 2},
+    {"db.query_json", 2},     {"HttpServer.new", 2},    {"http.server", 0},
+    {"http.route", 4},        {"http.static", 3},       {"http.json", 2},
+    {"http.text", 2},         {"http.html", 2},         {"http.redirect", 1},
+    {"http.sse", 1},          {"http.serve", 2},        {"http.header", 3},
+    {"http.cors", 2},         {"ai.tool", 3},           {"ai.call", 2},
+    {"ai.result", 3},         {"ai.validate_args", 2},  {"ai.extract_json", 1},
+    {"ai.repair", 1},         {"len", 1},               {"filter", 2},
+    {"map", 2},               {"reduce", 3},            {"for_each", 2},
+    {"any", 2},               {"all", 2},               {"sum", 1},
+    {"sort_by", 2},           {"join", 2},              {"range", 2},
+    {"panic", 1},             {"ok", 1},                {"err", 1},
+    {"some", 1},              {"none", 0},              {"old", 1},
+    {"int", 1},               {"float", 1},             {"str", 1},
+    {"bool", 1},              {NULL, 0}};
+
+static const BSpec *find_builtin(const char *name) {
+    for (int i = 0; BUILTINS[i].name; i++)
+        if (strcmp(BUILTINS[i].name, name) == 0) return &BUILTINS[i];
+    return NULL;
+}
+
+int lyn_is_builtin(const char *name) { return find_builtin(name) != NULL; }
+
+static Type *builtin_ret(Ck *c, Expr *e) {
+    const char *n = e->name;
+    Type *arg0 = e->nargs > 0 ? e->args[0]->ty : NULL;
+    Type *arg1 = e->nargs > 1 ? e->args[1]->ty : NULL;
+    Type *any = ty_new(c->a, TY_ANY);
+    Type *intt = ty_new(c->a, TY_INT);
+    Type *strt = ty_new(c->a, TY_STR);
+    Type *boolt = ty_new(c->a, TY_BOOL);
+    Type *voidt = ty_new(c->a, TY_VOID);
+    Type *json = ty_new(c->a, TY_JSON);
+    Type *db = ty_new(c->a, TY_DB);
+    Type *srv = ty_new(c->a, TY_SERVER);
+    Type *resp = ty_new(c->a, TY_HTTPRESP);
+
+    if (!strcmp(n, "io.print") || !strcmp(n, "io.println") ||
+        !strcmp(n, "io.eprintln") || !strcmp(n, "io.exit") ||
+        !strcmp(n, "json.set") || !strcmp(n, "json.set_str") ||
+        !strcmp(n, "json.set_int") || !strcmp(n, "json.set_bool") ||
+        !strcmp(n, "json.push") || !strcmp(n, "db.flush") ||
+        !strcmp(n, "db.close") || !strcmp(n, "http.route") ||
+        !strcmp(n, "http.static") || !strcmp(n, "http.header") ||
+        !strcmp(n, "http.cors") || !strcmp(n, "panic") || !strcmp(n, "for_each"))
+        return voidt;
+    if (!strcmp(n, "io.read_line") || !strcmp(n, "io.env"))
+        return ty_generic(c, TY_OPTION, strt);
+    if (!strcmp(n, "io.args")) return ty_generic(c, TY_LIST, strt);
+    if (!strcmp(n, "fs.read_text") || !strcmp(n, "fs.read"))
+        return ty_generic(c, TY_RESULT, strt);
+    if (!strcmp(n, "fs.write_text") || !strcmp(n, "fs.append_text") ||
+        !strcmp(n, "fs.write") || !strcmp(n, "fs.append") ||
+        !strcmp(n, "fs.remove") || !strcmp(n, "fs.mkdir"))
+        return ty_generic(c, TY_RESULT, boolt);
+    if (!strcmp(n, "fs.exists")) return boolt;
+    if (!strcmp(n, "fs.list_dir") || !strcmp(n, "fs.list"))
+        return ty_generic(c, TY_RESULT, ty_generic(c, TY_LIST, strt));
+    if (!strcmp(n, "json.encode") || !strcmp(n, "json.encode_map") ||
+        !strcmp(n, "json.str") || !strcmp(n, "json.kind"))
+        return strt;
+    if (!strcmp(n, "json.decode") || !strcmp(n, "json.parse_object"))
+        return ty_generic(c, TY_RESULT, json);
+    if (!strcmp(n, "json.parse_or") || !strcmp(n, "json.object") ||
+        !strcmp(n, "json.list"))
+        return json;
+    if (!strcmp(n, "json.get") || !strcmp(n, "json.get_str"))
+        return ty_generic(c, TY_OPTION, strt);
+    if (!strcmp(n, "json.get_int")) return ty_generic(c, TY_OPTION, intt);
+    if (!strcmp(n, "json.get_bool")) return ty_generic(c, TY_OPTION, boolt);
+    if (!strcmp(n, "json.get_list")) return ty_generic(c, TY_LIST, json);
+    if (!strcmp(n, "json.int")) return intt;
+    if (!strcmp(n, "json.bool")) return boolt;
+    if (!strcmp(n, "json.len")) return intt;
+    if (!strcmp(n, "crypto.sha256") || !strcmp(n, "crypto.hmac_sha256") ||
+        !strcmp(n, "crypto.random_token") || !strcmp(n, "crypto.random_hex") ||
+        !strcmp(n, "crypto.uuid"))
+        return strt;
+    if (!strcmp(n, "crypto.constant_eq")) return boolt;
+    if (!strcmp(n, "db.open")) return ty_generic(c, TY_RESULT, db);
+    if (!strcmp(n, "db.insert")) return strt;
+    if (!strcmp(n, "db.get") || !strcmp(n, "db.find"))
+        return ty_generic(c, TY_OPTION, json);
+    if (!strcmp(n, "db.all") || !strcmp(n, "db.query_json"))
+        return ty_generic(c, TY_LIST, json);
+    if (!strcmp(n, "db.update") || !strcmp(n, "db.delete") ||
+        !strcmp(n, "db.exec"))
+        return boolt;
+    if (!strcmp(n, "db.count")) return intt;
+    if (!strcmp(n, "HttpServer.new") || !strcmp(n, "http.server")) return srv;
+    if (!strcmp(n, "http.json") || !strcmp(n, "http.text") ||
+        !strcmp(n, "http.html") || !strcmp(n, "http.redirect") ||
+        !strcmp(n, "http.sse"))
+        return resp;
+    if (!strcmp(n, "http.serve")) return ty_generic(c, TY_RESULT, boolt);
+    if (!strcmp(n, "ai.tool") || !strcmp(n, "ai.call") || !strcmp(n, "ai.result"))
+        return json;
+    if (!strcmp(n, "ai.validate_args")) return ty_generic(c, TY_RESULT, boolt);
+    if (!strcmp(n, "ai.extract_json")) return ty_generic(c, TY_RESULT, json);
+    if (!strcmp(n, "ai.repair")) return strt;
+    if (!strcmp(n, "len")) return intt;
+    if (!strcmp(n, "filter") || !strcmp(n, "map") || !strcmp(n, "sort_by"))
+        return arg0 ? arg0 : ty_generic(c, TY_LIST, any);
+    if (!strcmp(n, "reduce")) return arg1 ? arg1 : any;
+    if (!strcmp(n, "any") || !strcmp(n, "all")) return boolt;
+    if (!strcmp(n, "sum")) {
+        if (arg0 && arg0->kind == TY_LIST && arg0->a && arg0->a->kind == TY_FLOAT)
+            return ty_new(c->a, TY_FLOAT);
+        return intt;
+    }
+    if (!strcmp(n, "join")) return strt;
+    if (!strcmp(n, "range")) return ty_generic(c, TY_LIST, intt);
+    if (!strcmp(n, "ok")) return ty_generic(c, TY_RESULT, arg0 ? arg0 : any);
+    if (!strcmp(n, "old")) return arg0 ? arg0 : any;
+    if (!strcmp(n, "err")) return ty_generic(c, TY_RESULT, any);
+    if (!strcmp(n, "some")) return ty_generic(c, TY_OPTION, arg0 ? arg0 : any);
+    if (!strcmp(n, "none")) return ty_generic(c, TY_OPTION, any);
+    if (!strcmp(n, "int")) return intt;
+    if (!strcmp(n, "float")) return ty_new(c->a, TY_FLOAT);
+    if (!strcmp(n, "str")) return strt;
+    if (!strcmp(n, "bool")) return boolt;
+    return voidt;
+}
+
+/* ------------------------------------------------------------ folding --- */
+typedef struct {
+    int valid;
+    int64_t v;
+} Fold;
+
+typedef struct {
+    const char **names;
+    Fold *vals;
+    int n;
+} FoldEnv;
+
+static Fold fold_expr(Ck *c, Expr *e, FoldEnv *env);
+
+static Fold fold_lookup(FoldEnv *env, const char *name) {
+    Fold f = {0, 0};
+    if (!env) return f;
+    for (int i = 0; i < env->n; i++)
+        if (strcmp(env->names[i], name) == 0) return env->vals[i];
+    return f;
+}
+
+static Fold fold_expr(Ck *c, Expr *e, FoldEnv *env) {
+    Fold f = {0, 0};
+    if (!e) return f;
+    switch (e->kind) {
+        case EX_INT:
+            f.valid = 1;
+            f.v = e->ival;
+            return f;
+        case EX_BOOL:
+            f.valid = 1;
+            f.v = e->bval;
+            return f;
+        case EX_UNARY: {
+            Fold a = fold_expr(c, e->lhs, env);
+            if (!a.valid || !e->op) return f;
+            if (!strcmp(e->op, "-")) {
+                f.valid = 1;
+                f.v = -a.v;
+            } else if (!strcmp(e->op, "!")) {
+                f.valid = 1;
+                f.v = !a.v;
+            }
+            return f;
+        }
+        case EX_IDENT: {
+            Fold local = fold_lookup(env, e->name);
+            if (local.valid) return local;
+            ConstDecl *k = find_const(c->p, e->name);
+            if (k && k->is_const_int) {
+                f.valid = 1;
+                f.v = k->ival;
+            }
+            return f;
+        }
+        case EX_BINARY: {
+            Fold a = fold_expr(c, e->lhs, env);
+            Fold b = fold_expr(c, e->rhs, env);
+            if (!a.valid || !b.valid || !e->op) return f;
+            f.valid = 1;
+            if (!strcmp(e->op, "+")) f.v = a.v + b.v;
+            else if (!strcmp(e->op, "-")) f.v = a.v - b.v;
+            else if (!strcmp(e->op, "*")) f.v = a.v * b.v;
+            else if (!strcmp(e->op, "/")) {
+                if (b.v == 0) return (Fold){0, 0};
+                f.v = a.v / b.v;
+            } else if (!strcmp(e->op, "%")) {
+                if (b.v == 0) return (Fold){0, 0};
+                f.v = a.v % b.v;
+            } else if (!strcmp(e->op, "==")) f.v = a.v == b.v;
+            else if (!strcmp(e->op, "!=")) f.v = a.v != b.v;
+            else if (!strcmp(e->op, "<")) f.v = a.v < b.v;
+            else if (!strcmp(e->op, "<=")) f.v = a.v <= b.v;
+            else if (!strcmp(e->op, ">")) f.v = a.v > b.v;
+            else if (!strcmp(e->op, ">=")) f.v = a.v >= b.v;
+            else if (!strcmp(e->op, "&&")) f.v = (a.v && b.v);
+            else if (!strcmp(e->op, "||")) f.v = (a.v || b.v);
+            else f.valid = 0;
+            return f;
+        }
+        default: return f;
+    }
+}
+
+/* ----------------------------------------------------------- contracts --- */
+static void verify_contracts(Ck *c, FnDecl *fn) {
+    FoldEnv env;
+    memset(&env, 0, sizeof env);
+    env.names = (const char **)arena_alloc(c->a, sizeof(char *) * 64);
+    env.vals = (Fold *)arena_alloc(c->a, sizeof(Fold) * 64);
+    env.n = 0;
+    for (int i = 0; i < fn->nparams; i++) {
+        env.names[env.n] = fn->params[i].name;
+        env.vals[env.n].valid = 0;
+        env.n++;
+    }
+    env.names[env.n] = "result";
+    env.vals[env.n].valid = 0;
+    env.n++;
+
+    for (int i = 0; i < fn->nreqs; i++) {
+        Expr *r = fn->reqs[i];
+        if (r->ty && r->ty->kind != TY_BOOL && r->ty->kind != TY_ERR)
+            ck_err(c, r, "E2006", "contract_type_error",
+                   arena_printf(c->a,
+                                "precondition of `%s` must be `bool`, found `%s`",
+                                fn->name, type_repr(c, r->ty)),
+                   "`requires` takes a boolean expression", fn->name);
+        Fold f = fold_expr(c, r, &env);
+        if (f.valid && f.v == 0)
+            ck_err(c, r, "E2001", "contract_unsatisfiable",
+                   arena_printf(c->a,
+                                "precondition #%d of `%s` is always false: the "
+                                "function can never be called",
+                                i + 1, fn->name),
+                   "remove the precondition or make it satisfiable", fn->name);
+    }
+    for (int i = 0; i < fn->nens; i++) {
+        Expr *r = fn->ens[i];
+        if (r->ty && r->ty->kind != TY_BOOL && r->ty->kind != TY_ERR)
+            ck_err(c, r, "E2006", "contract_type_error",
+                   arena_printf(c->a,
+                                "postcondition of `%s` must be `bool`, found `%s`",
+                                fn->name, type_repr(c, r->ty)),
+                   "`ensures` takes a boolean expression", fn->name);
+        Fold f = fold_expr(c, r, &env);
+        if (f.valid && f.v == 0)
+            ck_err(c, r, "E2002", "contract_unsatisfiable",
+                   arena_printf(c->a,
+                                "postcondition #%d of `%s` is always false: no "
+                                "return value can satisfy it",
+                                i + 1, fn->name),
+                   "weaken the postcondition", fn->name);
+        else if (f.valid && f.v == 1)
+            diag_add(c->d, "W2001", "vacuous_contract", 0, r->line, r->col, r->line,
+                     r->end_col,
+                     arena_printf(c->a, "postcondition of `%s` is always true",
+                                  fn->name),
+                     "this contract proves nothing", fn->name, NULL);
+    }
+}
+
+static void check_call_contracts(Ck *c, Expr *call, FnDecl *callee) {
+    if (!callee || callee->nreqs == 0) return;
+    FoldEnv env;
+    memset(&env, 0, sizeof env);
+    env.names = (const char **)arena_alloc(c->a, sizeof(char *) * 64);
+    env.vals = (Fold *)arena_alloc(c->a, sizeof(Fold) * 64);
+    env.n = 0;
+    int any_known = 0;
+    for (int i = 0; i < callee->nparams && i < call->nargs; i++) {
+        env.names[env.n] = callee->params[i].name;
+        env.vals[env.n] = fold_expr(c, call->args[i], NULL);
+        if (env.vals[env.n].valid) any_known = 1;
+        env.n++;
+    }
+    if (!any_known) return;
+    for (int i = 0; i < callee->nreqs; i++) {
+        Fold f = fold_expr(c, callee->reqs[i], &env);
+        if (f.valid && f.v == 0) {
+            char *ctx = arena_printf(c->a,
+                                     "{\"callee\":\"%s\",\"requires_index\":%d}",
+                                     callee->name, i + 1);
+            diag_add(c->d, "E2003", "contract_call_violation", 1, call->line,
+                     call->col, call->line, call->end_col,
+                     arena_printf(c->a,
+                                  "precondition #%d of `%s` may be violated: a "
+                                  "constant argument does not satisfy `requires`",
+                                  i + 1, callee->name),
+                     "pass arguments that satisfy the precondition, or relax the "
+                     "precondition",
+                     callee->name, ctx);
+            c->errors++;
+        }
+    }
+}
+
+/* ---------------------------------------------------------- expr checks -- */
+static Type *chk_str_expr(Ck *c, Expr *e) {
+    for (int i = 0; i < e->nparts; i++)
+        if (e->parts[i].e) chk_expr(c, e->parts[i].e);
+    return ty_new(c->a, TY_STR);
+}
+
+static Type *chk_binary(Ck *c, Expr *e) {
+    Type *a = chk_expr(c, e->lhs);
+    Type *b = chk_expr(c, e->rhs);
+    const char *op = e->op;
+    Type *boolt = ty_new(c->a, TY_BOOL);
+    if (!op) return ty_new(c->a, TY_ERR);
+    if (!strcmp(op, "&&") || !strcmp(op, "||")) {
+        if (a->kind != TY_BOOL && a->kind != TY_ERR)
+            ck_err(c, e, "E3004", "type_mismatch",
+                   arena_printf(c->a, "operator `%s` requires `bool` operands", op),
+                   NULL, NULL);
+        return boolt;
+    }
+    if (!strcmp(op, "==") || !strcmp(op, "!=")) {
+        if (!assignable(a, b) && !assignable(b, a))
+            ck_err(c, e, "E3004", "type_mismatch",
+                   arena_printf(c->a, "cannot compare `%s` with `%s`",
+                                type_repr(c, a), type_repr(c, b)),
+                   NULL, NULL);
+        return boolt;
+    }
+    if (!strcmp(op, "<") || !strcmp(op, "<=") || !strcmp(op, ">") ||
+        !strcmp(op, ">=")) {
+        if (!(type_is_num(a) && type_is_num(b)) &&
+            !(a->kind == TY_STR && b->kind == TY_STR))
+            ck_err(c, e, "E3004", "type_mismatch",
+                   arena_printf(c->a, "operator `%s` requires numbers or strings",
+                                op),
+                   NULL, NULL);
+        return boolt;
+    }
+    if (!strcmp(op, "..")) return ty_generic(c, TY_LIST, ty_new(c->a, TY_INT));
+    if (!strcmp(op, "+") && a->kind == TY_STR && b->kind == TY_STR) {
+        e->owned = 1;
+        return ty_new(c->a, TY_STR);
+    }
+    if (type_is_num(a) && type_is_num(b)) {
+        if (!strcmp(op, "%") && (a->kind == TY_FLOAT || b->kind == TY_FLOAT))
+            ck_err(c, e, "E3005", "type_mismatch",
+                   "`%` requires integer operands", NULL, NULL);
+        if (a->kind == TY_FLOAT || b->kind == TY_FLOAT)
+            return ty_new(c->a, TY_FLOAT);
+        return ty_new(c->a, TY_INT);
+    }
+    ck_err(c, e, "E3004", "type_mismatch",
+           arena_printf(c->a, "operator `%s` is not defined for `%s` and `%s`", op,
+                        type_repr(c, a), type_repr(c, b)),
+           NULL, NULL);
+    return ty_new(c->a, TY_ERR);
+}
+
+static Type *chk_method(Ck *c, Expr *e) {
+    Type *recv = chk_expr(c, e->lhs);
+    const char *m = e->name;
+    for (int i = 0; i < e->nargs; i++) chk_expr(c, e->args[i]);
+    e->owned = 1;
+    Type *intt = ty_new(c->a, TY_INT);
+    Type *boolt = ty_new(c->a, TY_BOOL);
+    Type *strt = ty_new(c->a, TY_STR);
+    Type *voidt = ty_new(c->a, TY_VOID);
+    Type *out = NULL;
+    if (recv->kind == TY_STR) {
+        if (!strcmp(m, "len") || !strcmp(m, "index_of")) out = intt;
+        else if (!strcmp(m, "upper") || !strcmp(m, "lower") ||
+                 !strcmp(m, "trim") || !strcmp(m, "replace") ||
+                 !strcmp(m, "slice") || !strcmp(m, "substr") ||
+                 !strcmp(m, "repeat") || !strcmp(m, "char_at"))
+            out = strt;
+        else if (!strcmp(m, "contains") || !strcmp(m, "starts_with") ||
+                 !strcmp(m, "ends_with") || !strcmp(m, "is_empty"))
+            out = boolt;
+        else if (!strcmp(m, "split") || !strcmp(m, "chars"))
+            out = ty_generic(c, TY_LIST, strt);
+        else if (!strcmp(m, "to_int")) out = intt;
+        else if (!strcmp(m, "to_float")) out = ty_new(c->a, TY_FLOAT);
+        else if (!strcmp(m, "to_bool")) out = boolt;
+    } else if (recv->kind == TY_LIST) {
+        Type *elem = recv->a ? recv->a : ty_new(c->a, TY_ANY);
+        if (!strcmp(m, "push") || !strcmp(m, "set") || !strcmp(m, "insert") ||
+            !strcmp(m, "clear") || !strcmp(m, "for_each"))
+            out = voidt;
+        else if (!strcmp(m, "pop") || !strcmp(m, "get")) out = elem;
+        else if (!strcmp(m, "len") || !strcmp(m, "index_of")) out = intt;
+        else if (!strcmp(m, "is_empty") || !strcmp(m, "contains")) out = boolt;
+        else if (!strcmp(m, "clone") || !strcmp(m, "slice") ||
+                 !strcmp(m, "filter") || !strcmp(m, "map") ||
+                 !strcmp(m, "sort_by") || !strcmp(m, "reverse"))
+            out = recv;
+        else if (!strcmp(m, "join")) out = strt;
+    } else if (recv->kind == TY_MAP) {
+        Type *vt = recv->b ? recv->b : ty_new(c->a, TY_ANY);
+        if (!strcmp(m, "set") || !strcmp(m, "delete") || !strcmp(m, "clear"))
+            out = boolt;
+        else if (!strcmp(m, "get")) out = ty_generic(c, TY_OPTION, vt);
+        else if (!strcmp(m, "get_or")) out = vt;
+        else if (!strcmp(m, "has")) out = boolt;
+        else if (!strcmp(m, "len")) out = intt;
+        else if (!strcmp(m, "is_empty")) out = boolt;
+        else if (!strcmp(m, "keys")) out = ty_generic(c, TY_LIST, recv->a);
+        else if (!strcmp(m, "values")) out = ty_generic(c, TY_LIST, vt);
+    } else if (recv->kind == TY_OPTION) {
+        Type *vt = recv->a ? recv->a : ty_new(c->a, TY_ANY);
+        if (!strcmp(m, "is_some") || !strcmp(m, "is_none")) out = boolt;
+        else if (!strcmp(m, "unwrap") || !strcmp(m, "unwrap_or")) out = vt;
+    } else if (recv->kind == TY_RESULT) {
+        Type *vt = recv->a ? recv->a : ty_new(c->a, TY_ANY);
+        if (!strcmp(m, "is_ok") || !strcmp(m, "is_err")) out = boolt;
+        else if (!strcmp(m, "unwrap") || !strcmp(m, "unwrap_or")) out = vt;
+        else if (!strcmp(m, "error")) out = strt;
+    } else if (recv->kind == TY_JSON) {
+        if (!strcmp(m, "get")) out = ty_generic(c, TY_OPTION, strt);
+        else if (!strcmp(m, "get_int")) out = ty_generic(c, TY_OPTION, intt);
+        else if (!strcmp(m, "str")) out = strt;
+        else if (!strcmp(m, "int")) out = intt;
+        else if (!strcmp(m, "bool")) out = boolt;
+        else if (!strcmp(m, "encode")) out = strt;
+        else if (!strcmp(m, "len")) out = intt;
+    } else if (recv->kind == TY_HTTPREQ) {
+        if (!strcmp(m, "header")) out = strt;
+        else if (!strcmp(m, "query") || !strcmp(m, "param"))
+            out = ty_generic(c, TY_OPTION, strt);
+    } else if (recv->kind == TY_HTTPRESP) {
+        if (!strcmp(m, "status") || !strcmp(m, "header") || !strcmp(m, "json") ||
+            !strcmp(m, "html") || !strcmp(m, "text"))
+            out = recv;
+    } else if (recv->kind == TY_SERVER) {
+        if (!strcmp(m, "get") || !strcmp(m, "post") || !strcmp(m, "put") ||
+            !strcmp(m, "delete") || !strcmp(m, "static"))
+            out = voidt;
+        else if (!strcmp(m, "listen")) out = ty_generic(c, TY_RESULT, boolt);
+    } else if (recv->kind == TY_INT) {
+        if (!strcmp(m, "to_str")) out = strt;
+        else if (!strcmp(m, "abs") || !strcmp(m, "min") || !strcmp(m, "max"))
+            out = intt;
+    } else if (recv->kind == TY_FLOAT) {
+        if (!strcmp(m, "to_str")) out = strt;
+        else if (!strcmp(m, "to_int")) out = intt;
+    }
+    if (out) return out;
+    ck_err(c, e, "E3006", "unknown_method",
+           arena_printf(c->a, "type `%s` has no method `%s`", type_repr(c, recv), m),
+           NULL, m);
+    return ty_new(c->a, TY_ERR);
+}
+
+static Type *chk_field(Ck *c, Expr *e) {
+    Type *recv = chk_expr(c, e->lhs);
+    if (recv->kind == TY_HTTPREQ &&
+        (!strcmp(e->field, "method") || !strcmp(e->field, "path") ||
+         !strcmp(e->field, "body")))
+        return ty_new(c->a, TY_STR);
+    if (recv->kind == TY_STRUCT && recv->st) {
+        FieldDecl *f = find_field(recv->st, e->field);
+        if (f) return f->ty;
+    }
+    ck_err(c, e, "E3007", "unknown_field",
+           arena_printf(c->a, "type `%s` has no field `%s`", type_repr(c, recv),
+                        e->field),
+           NULL, e->field);
+    return ty_new(c->a, TY_ERR);
+}
+
+static Type *chk_index(Ck *c, Expr *e) {
+    Type *base = chk_expr(c, e->lhs);
+    Type *idx = chk_expr(c, e->rhs);
+    if (base->kind == TY_LIST) {
+        if (idx->kind != TY_INT && idx->kind != TY_ERR)
+            ck_err(c, e, "E3008", "type_mismatch", "list index must be `int`", NULL,
+                   NULL);
+        return base->a ? base->a : ty_new(c->a, TY_ANY);
+    }
+    if (base->kind == TY_MAP) {
+        if (!assignable(base->a, idx) && !assignable(idx, base->a))
+            ck_err(c, e, "E3008", "type_mismatch",
+                   arena_printf(c->a, "map key must be `%s`",
+                                type_repr(c, base->a)),
+                   NULL, NULL);
+        return base->b ? base->b : ty_new(c->a, TY_ANY);
+    }
+    if (base->kind == TY_STR)
+        ck_err(c, e, "E3008", "type_mismatch",
+               "strings are not indexable; use `.char_at(i)`", NULL, NULL);
+    else if (base->kind != TY_ERR)
+        ck_err(c, e, "E3008", "type_mismatch",
+               arena_printf(c->a, "type `%s` is not indexable", type_repr(c, base)),
+               NULL, NULL);
+    return ty_new(c->a, TY_ERR);
+}
+
+static Type *chk_list_lit(Ck *c, Expr *e) {
+    Type *elem = NULL;
+    for (int i = 0; i < e->nargs; i++) {
+        Type *t = chk_expr(c, e->args[i]);
+        if (!elem) elem = t;
+        else if (!type_eq(elem, t)) {
+            if (assignable(elem, t)) continue;
+            if (assignable(t, elem)) {
+                elem = t;
+                continue;
+            }
+            elem = ty_new(c->a, TY_ANY);
+        }
+    }
+    if (!elem) elem = ty_new(c->a, TY_ANY);
+    e->owned = 1;
+    return ty_generic(c, TY_LIST, elem);
+}
+
+static Type *chk_struct_lit(Ck *c, Expr *e) {
+    StructDecl *s = find_struct(c->p, e->name);
+    if (!s) {
+        ck_err(c, e, "E3002", "unknown_type",
+               arena_printf(c->a, "unknown struct `%s`", e->name), NULL, e->name);
+        return ty_new(c->a, TY_ERR);
+    }
+    e->slit = s;
+    int *seen = (int *)arena_alloc(c->a, sizeof(int) * (size_t)(s->nfields + 1));
+    for (int i = 0; i < e->nsvals; i++) {
+        FieldDecl *f = find_field(s, e->snames[i]);
+        if (!f) {
+            ck_err(c, e, "E3007", "unknown_field",
+                   arena_printf(c->a, "struct `%s` has no field `%s`", s->name,
+                                e->snames[i]),
+                   NULL, e->snames[i]);
+            continue;
+        }
+        for (int k = 0; k < s->nfields; k++)
+            if (&s->fields[k] == f) seen[k] = 1;
+        Type *vt = chk_expr(c, e->svals[i]);
+        if (!assignable(f->ty, vt))
+            ck_err(c, e, "E3004", "type_mismatch",
+                   arena_printf(c->a, "field `%s` expects `%s`, found `%s`", f->name,
+                                type_repr(c, f->ty), type_repr(c, vt)),
+                   NULL, f->name);
+    }
+    for (int i = 0; i < s->nfields; i++)
+        if (!seen[i] && !s->fields[i].def)
+            ck_err(c, e, "E3012", "missing_field",
+                   arena_printf(c->a, "missing field `%s` in `%s` literal",
+                                s->fields[i].name, s->name),
+                   "give the field a default value or initialise it", s->name);
+    Type *t = ty_new(c->a, TY_STRUCT);
+    t->name = s->name;
+    t->st = s;
+    e->owned = 1;
+    return t;
+}
+
+static int expr_refs_outer(Expr *e, Scope *lambda_scope) {
+    if (!e) return 0;
+    if (e->kind == EX_IDENT && e->var) {
+        if (!scope_lookup_local(lambda_scope, e->name)) return 1;
+    }
+    if (expr_refs_outer(e->lhs, lambda_scope)) return 1;
+    if (expr_refs_outer(e->rhs, lambda_scope)) return 1;
+    for (int i = 0; i < e->nargs; i++)
+        if (expr_refs_outer(e->args[i], lambda_scope)) return 1;
+    for (int i = 0; i < e->nparts; i++)
+        if (e->parts[i].e && expr_refs_outer(e->parts[i].e, lambda_scope)) return 1;
+    return 0;
+}
+
+static Type *chk_lambda(Ck *c, Expr *e) {
+    Scope *outer = c->scope;
+    c->scope = scope_new(c->a, outer);
+    for (int i = 0; i < e->nlparams; i++) {
+        Type *pt = chk_type(c, e->lparams[i].ty, e->line, e->col);
+        if (pt->kind == TY_ERR)
+            ck_err(c, e, "E3013", "lambda_annotation",
+                   arena_printf(c->a, "lambda parameter `%s` needs a type annotation",
+                                e->lparams[i].name),
+                   "write `|x: int| ...`", e->lparams[i].name);
+        e->lparams[i].ty = pt;
+        scope_declare(c->a, c->scope, e->lparams[i].name, pt, 0, 1);
+    }
+    Scope *lambda_scope = c->scope;
+    chk_expr(c, e->rhs);
+    if (expr_refs_outer(e->rhs, lambda_scope))
+        ck_err(c, e, "E3028", "closure_capture",
+               "lambdas cannot capture local variables in Lyn v1", NULL, NULL);
+    c->scope = outer;
+    Type *t = ty_new(c->a, TY_FN);
+    t->a = e->rhs ? e->rhs->ty : NULL;
+    return t;
+}
+
+static Type *chk_call(Ck *c, Expr *e) {
+    if (e->kind == EX_PIPE) {
+        Expr *target = e->rhs;
+        Expr *call = (Expr *)arena_alloc(c->a, sizeof(Expr));
+        memset(call, 0, sizeof *call);
+        call->line = e->line;
+        call->col = e->col;
+        call->end_col = e->end_col;
+        if (target->kind == EX_CALL || target->kind == EX_IDENT) {
+            call->kind = EX_CALL;
+            call->name = target->name;
+            call->nargs = target->nargs + 1;
+            call->args = (Expr **)arena_alloc(c->a, sizeof(Expr *) * (size_t)call->nargs);
+            call->args[0] = e->lhs;
+            for (int i = 0; i < target->nargs; i++)
+                call->args[i + 1] = target->args[i];
+        } else {
+            ck_err(c, e, "E3014", "bad_pipeline",
+                   "the right side of `|>` must be a function call", NULL, NULL);
+            return ty_new(c->a, TY_ERR);
+        }
+        Type *t = chk_call(c, call);
+        e->kind = call->kind;
+        e->name = call->name;
+        e->args = call->args;
+        e->nargs = call->nargs;
+        e->callee = call->callee;
+        e->is_builtin = call->is_builtin;
+        e->owned = 1;
+        return t;
+    }
+    if (!e->name) {
+        ck_err(c, e, "E3015", "not_callable", "only named functions can be called",
+               NULL, NULL);
+        return ty_new(c->a, TY_ERR);
+    }
+    FnDecl *fn = find_fn(c->p, e->name);
+    if (fn) {
+        e->callee = fn;
+        if (e->nargs != fn->nparams)
+            ck_err(c, e, "E3016", "arity_mismatch",
+                   arena_printf(c->a, "`%s` expects %d argument(s), got %d", fn->name,
+                                fn->nparams, e->nargs),
+                   NULL, fn->name);
+        for (int i = 0; i < e->nargs; i++) {
+            Type *at = chk_expr(c, e->args[i]);
+            if (i < fn->nparams && !assignable(fn->params[i].ty, at))
+                ck_err(c, e, "E3004", "type_mismatch",
+                       arena_printf(c->a,
+                                    "argument `%s` of `%s` expects `%s`, found `%s`",
+                                    fn->params[i].name, fn->name,
+                                    type_repr(c, fn->params[i].ty),
+                                    type_repr(c, at)),
+                       NULL, fn->name);
+        }
+        check_call_contracts(c, e, fn);
+        e->owned = 1;
+        return fn->ret ? fn->ret : ty_new(c->a, TY_VOID);
+    }
+    const BSpec *b = find_builtin(e->name);
+    if (b) {
+        e->is_builtin = 1;
+        if (e->nargs != b->nparams)
+            ck_err(c, e, "E3016", "arity_mismatch",
+                   arena_printf(c->a, "`%s` expects %d argument(s), got %d", e->name,
+                                b->nparams, e->nargs),
+                   NULL, e->name);
+        for (int i = 0; i < e->nargs; i++) chk_expr(c, e->args[i]);
+        e->owned = 1;
+        return builtin_ret(c, e);
+    }
+    ck_err(c, e, "E3001", "undefined_symbol",
+           arena_printf(c->a, "undefined function `%s`", e->name),
+           "declare it with `fn` or import the std module", e->name);
+    return ty_new(c->a, TY_ERR);
+}
+
+static Type *chk_if_expr(Ck *c, Expr *e) {
+    Type *cond = chk_expr(c, e->cond);
+    if (cond->kind != TY_BOOL && cond->kind != TY_ERR)
+        ck_err(c, e, "E3004", "type_mismatch", "`if` condition must be `bool`", NULL,
+               NULL);
+    Type *a = block_value_type(c, e->then_block);
+    Type *b = block_value_type(c, e->else_block);
+    if (!a) return b ? b : ty_new(c->a, TY_VOID);
+    if (!b) return a;
+    if (assignable(a, b)) return a;
+    if (assignable(b, a)) return b;
+    ck_err(c, e, "E3011", "type_mismatch",
+           arena_printf(c->a, "`if` branches produce `%s` and `%s`",
+                        type_repr(c, a), type_repr(c, b)),
+           NULL, NULL);
+    return a;
+}
+
+static Type *chk_expr(Ck *c, Expr *e) {
+    if (!e) return ty_new(c->a, TY_VOID);
+    if (e->ty && e->ty->kind != TY_ERR) return e->ty;
+    Type *t = NULL;
+    switch (e->kind) {
+        case EX_INT: t = ty_new(c->a, TY_INT); break;
+        case EX_FLOAT: t = ty_new(c->a, TY_FLOAT); break;
+        case EX_BOOL: t = ty_new(c->a, TY_BOOL); break;
+        case EX_STR:
+        case EX_INTERP: t = chk_str_expr(c, e); break;
+        case EX_IDENT: {
+            Var *v = scope_lookup(c->scope, e->name);
+            if (v) {
+                e->var = v;
+                t = v->ty;
+            } else {
+                ConstDecl *k = find_const(c->p, e->name);
+                if (k) {
+                    t = k->ty;
+                    if (type_is_ref(t)) e->owned = 1;
+                } else {
+                    FnDecl *fn = find_fn(c->p, e->name);
+                    if (fn) {
+                        e->callee = fn;
+                        t = ty_new(c->a, TY_FN);
+                    } else {
+                        ck_err(c, e, "E3001", "undefined_symbol",
+                               arena_printf(c->a, "undefined symbol `%s`", e->name),
+                               "declare it with `let` or check the spelling",
+                               e->name);
+                        t = ty_new(c->a, TY_ERR);
+                    }
+                }
+            }
+            break;
+        }
+        case EX_BINARY: t = chk_binary(c, e); break;
+        case EX_UNARY: {
+            if (e->op && !strcmp(e->op, "?")) {
+                Type *inner = chk_expr(c, e->lhs);
+                if (inner->kind != TY_RESULT && inner->kind != TY_OPTION &&
+                    inner->kind != TY_ERR) {
+                    ck_err(c, e, "E3017", "bad_propagation",
+                           arena_printf(c->a,
+                                        "`?` requires `Result<T>` or `Option<T>`, "
+                                        "found `%s`",
+                                        type_repr(c, inner)),
+                           NULL, NULL);
+                    t = ty_new(c->a, TY_ERR);
+                } else {
+                    if (!c->fn || (c->fn->ret->kind != TY_RESULT &&
+                                   c->fn->ret->kind != TY_OPTION))
+                        ck_err(c, e, "E3018", "bad_propagation",
+                               "`?` is only allowed inside a function returning "
+                               "`Result<T>` or `Option<T>`",
+                               NULL, c->fn ? c->fn->name : NULL);
+                    if (c->fn) c->fn->has_result_binding = 1;
+                    t = inner->a ? inner->a : ty_new(c->a, TY_ANY);
+                    e->owned = 1;
+                }
+            } else {
+                Type *a = chk_expr(c, e->lhs);
+                if (e->op && !strcmp(e->op, "!")) {
+                    if (a->kind != TY_BOOL && a->kind != TY_ERR)
+                        ck_err(c, e, "E3004", "type_mismatch", "`!` requires `bool`",
+                               NULL, NULL);
+                    t = ty_new(c->a, TY_BOOL);
+                } else {
+                    if (!type_is_num(a) && a->kind != TY_ERR)
+                        ck_err(c, e, "E3004", "type_mismatch",
+                               "unary `-` requires a number", NULL, NULL);
+                    t = a;
+                }
+            }
+            break;
+        }
+        case EX_CALL:
+        case EX_PIPE: t = chk_call(c, e); break;
+        case EX_METHOD: t = chk_method(c, e); break;
+        case EX_FIELD: t = chk_field(c, e); break;
+        case EX_INDEX: t = chk_index(c, e); break;
+        case EX_LIST: t = chk_list_lit(c, e); break;
+        case EX_STRUCTLIT: t = chk_struct_lit(c, e); break;
+        case EX_LAMBDA: t = chk_lambda(c, e); break;
+        case EX_IF: t = chk_if_expr(c, e); break;
+        default: t = ty_new(c->a, TY_ERR); break;
+    }
+    e->ty = t ? t : ty_new(c->a, TY_ERR);
+    return e->ty;
+}
+
+static Type *block_value_type(Ck *c, Stmt *s) {
+    if (!s) return NULL;
+    Scope *outer = c->scope;
+    c->scope = scope_new(c->a, outer);
+    Type *t = NULL;
+    for (int i = 0; i < s->nstmts; i++) {
+        chk_stmt(c, s->stmts[i]);
+        t = NULL;
+        if (s->stmts[i]->kind == ST_EXPR) t = s->stmts[i]->expr->ty;
+    }
+    c->scope = outer;
+    return t;
+}

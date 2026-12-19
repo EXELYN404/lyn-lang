@@ -1,0 +1,1058 @@
+/* parse.c — Lyn parser: tokens -> AST, including contract clauses. */
+#include "lyn.h"
+
+#include <ctype.h>
+
+typedef struct {
+    Arena *a;
+    Diags *d;
+    Program *p;
+    Lexer lx;
+    Token cur;
+    int allow_struct_lit;
+    int errors;
+} P;
+
+static void next(P *p);
+static Expr *parse_expr(P *p);
+static Stmt *parse_stmt(P *p);
+static Stmt *parse_block(P *p);
+static Type *parse_type(P *p);
+
+/* --------------------------------------------------------------- utils --- */
+static void err(P *p, const char *code, const char *kind, const char *msg,
+                const char *hint) {
+    diag_add(p->d, code, kind, 1, p->cur.line, p->cur.col, p->cur.line,
+             p->cur.col + 1, arena_strdup(p->a, msg), hint ? arena_strdup(p->a, hint) : NULL,
+             NULL, NULL);
+    p->errors++;
+}
+
+static int accept(P *p, TokKind k) {
+    if (p->cur.k == k) {
+        next(p);
+        return 1;
+    }
+    return 0;
+}
+
+static int expect(P *p, TokKind k, const char *what) {
+    if (p->cur.k == k) {
+        next(p);
+        return 1;
+    }
+    char msg[256];
+    snprintf(msg, sizeof msg, "expected %s but found %s", what,
+             tok_kind_name(p->cur.k));
+    err(p, "E1101", "syntax_error", msg, NULL);
+    return 0;
+}
+
+static Expr *new_expr(P *p, enum ExprKind k, int line, int col) {
+    Expr *e = (Expr *)arena_alloc(p->a, sizeof(Expr));
+    e->kind = k;
+    e->line = line;
+    e->col = col;
+    return e;
+}
+
+static Stmt *new_stmt(P *p, enum StmtKind k, int line, int col) {
+    Stmt *s = (Stmt *)arena_alloc(p->a, sizeof(Stmt));
+    s->kind = k;
+    s->line = line;
+    s->col = col;
+    return s;
+}
+
+static Type *mk_type(P *p, TypeKind k, const char *name, Type *a, Type *b) {
+    Type *t = (Type *)arena_alloc(p->a, sizeof(Type));
+    t->kind = k;
+    t->name = name;
+    t->a = a;
+    t->b = b;
+    return t;
+}
+
+/* --------------------------------------------------------------- lexer --- */
+static void next(P *p) { p->cur = lex_next(&p->lx); }
+
+/* ------------------------------------------------------- string parts ---- */
+static const char *unescape(P *p, const char *s, size_t n) {
+    char *out = (char *)arena_alloc(p->a, n + 1);
+    size_t o = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (s[i] != '\\' || i + 1 >= n) {
+            out[o++] = s[i];
+            continue;
+        }
+        char c = s[++i];
+        switch (c) {
+            case 'n': out[o++] = '\n'; break;
+            case 't': out[o++] = '\t'; break;
+            case 'r': out[o++] = '\r'; break;
+            case '0': out[o++] = '\0'; break;
+            case '"': out[o++] = '"'; break;
+            case '\\': out[o++] = '\\'; break;
+            case '{': out[o++] = '{'; break;
+            case '}': out[o++] = '}'; break;
+            default: out[o++] = c; break;
+        }
+    }
+    out[o] = 0;
+    return out;
+}
+
+static Expr *parse_subexpr(P *p, const char *text, size_t n, int line, int col) {
+    P sub;
+    memset(&sub, 0, sizeof sub);
+    sub.a = p->a;
+    sub.d = p->d;
+    sub.p = p->p;
+    sub.allow_struct_lit = 1;
+    lexer_init(&sub.lx, p->a, p->d, p->lx.path, text, n, line, col);
+    next(&sub);
+    Expr *e = parse_expr(&sub);
+    if (sub.cur.k != TK_EOF) {
+        err(&sub, "E1102", "syntax_error",
+            "unexpected trailing tokens in interpolation", NULL);
+    }
+    p->errors += sub.errors;
+    return e;
+}
+
+static Expr *make_interp(P *p, Token tok) {
+    Expr *e = new_expr(p, EX_STR, tok.line, tok.col);
+    const char *s = tok.s ? tok.s : "";
+    size_t n = strlen(s);
+    StrPart *parts = (StrPart *)arena_alloc(p->a, sizeof(StrPart) * (n + 1));
+    int np = 0;
+    size_t lit_start = 0;
+    int has_interp = 0;
+    size_t i = 0;
+    while (i < n) {
+        if (s[i] == '\\' && i + 1 < n) {
+            i += 2;
+            continue;
+        }
+        if (s[i] == '{') {
+            if (np > 0 || i > lit_start) {
+                parts[np].lit = unescape(p, s + lit_start, i - lit_start);
+                parts[np].e = NULL;
+                np++;
+            } else if (i == 0) {
+                parts[np].lit = "";
+                parts[np].e = NULL;
+                np++;
+            }
+            int depth = 1;
+            size_t j = i + 1;
+            int in_str = 0;
+            while (j < n) {
+                char c = s[j];
+                if (in_str) {
+                    if (c == '\\') j++;
+                    else if (c == '"') in_str = 0;
+                } else if (c == '"') {
+                    in_str = 1;
+                } else if (c == '{') {
+                    depth++;
+                } else if (c == '}') {
+                    depth--;
+                    if (depth == 0) break;
+                }
+                j++;
+            }
+            if (j >= n) {
+                diag_add(p->d, "E1005", "bad_interpolation", 1, tok.line, tok.col,
+                         tok.line, tok.col + 1,
+                         "unterminated `{` in string interpolation",
+                         "close the expression with `}`", NULL, NULL);
+                p->errors++;
+                break;
+            }
+            Expr *inner = parse_subexpr(p, s + i + 1, j - i - 1, tok.line, tok.col);
+            parts[np].e = inner;
+            parts[np].lit = NULL;
+            np++;
+            has_interp = 1;
+            i = j + 1;
+            lit_start = i;
+            continue;
+        }
+        i++;
+    }
+    if (lit_start < n || np == 0) {
+        parts[np].lit = unescape(p, s + lit_start, n - lit_start);
+        parts[np].e = NULL;
+        np++;
+    }
+    e->parts = parts;
+    e->nparts = np;
+    if (!has_interp) e->kind = EX_STR;
+    else e->kind = EX_INTERP;
+    return e;
+}
+
+/* ---------------------------------------------------------------- types -- */
+static Type *parse_type(P *p) {
+    if (p->cur.k != TK_IDENT) {
+        err(p, "E1103", "syntax_error", "expected a type name", NULL);
+        return mk_type(p, TY_ERR, "?", NULL, NULL);
+    }
+    const char *name = p->cur.s;
+    int line = p->cur.line, col = p->cur.col;
+    next(p);
+    Type *t;
+    if (strcmp(name, "int") == 0) t = mk_type(p, TY_INT, name, NULL, NULL);
+    else if (strcmp(name, "float") == 0) t = mk_type(p, TY_FLOAT, name, NULL, NULL);
+    else if (strcmp(name, "str") == 0) t = mk_type(p, TY_STR, name, NULL, NULL);
+    else if (strcmp(name, "bool") == 0) t = mk_type(p, TY_BOOL, name, NULL, NULL);
+    else if (strcmp(name, "void") == 0) t = mk_type(p, TY_VOID, name, NULL, NULL);
+    else if (strcmp(name, "Json") == 0) t = mk_type(p, TY_JSON, name, NULL, NULL);
+    else if (strcmp(name, "Db") == 0) t = mk_type(p, TY_DB, name, NULL, NULL);
+    else if (strcmp(name, "HttpServer") == 0)
+        t = mk_type(p, TY_SERVER, name, NULL, NULL);
+    else if (strcmp(name, "HttpRequest") == 0)
+        t = mk_type(p, TY_HTTPREQ, name, NULL, NULL);
+    else if (strcmp(name, "HttpResponse") == 0)
+        t = mk_type(p, TY_HTTPRESP, name, NULL, NULL);
+    else if (strcmp(name, "Fn") == 0) t = mk_type(p, TY_FN, name, NULL, NULL);
+    else if (strcmp(name, "List") == 0) {
+        expect(p, TK_LT, "`<`");
+        Type *a = parse_type(p);
+        expect(p, TK_GT, "`>`");
+        t = mk_type(p, TY_LIST, name, a, NULL);
+    } else if (strcmp(name, "Map") == 0) {
+        expect(p, TK_LT, "`<`");
+        Type *a = parse_type(p);
+        expect(p, TK_COMMA, "`,`");
+        Type *b = parse_type(p);
+        expect(p, TK_GT, "`>`");
+        t = mk_type(p, TY_MAP, name, a, b);
+    } else if (strcmp(name, "Option") == 0) {
+        expect(p, TK_LT, "`<`");
+        Type *a = parse_type(p);
+        expect(p, TK_GT, "`>`");
+        t = mk_type(p, TY_OPTION, name, a, NULL);
+    } else if (strcmp(name, "Result") == 0) {
+        expect(p, TK_LT, "`<`");
+        Type *a = parse_type(p);
+        expect(p, TK_GT, "`>`");
+        t = mk_type(p, TY_RESULT, name, a, NULL);
+    } else {
+        t = mk_type(p, TY_STRUCT, name, NULL, NULL);
+    }
+    (void)line;
+    (void)col;
+    return t;
+}
+
+/* ---------------------------------------------------------- expressions -- */
+static Expr *parse_primary(P *p) {
+    int line = p->cur.line, col = p->cur.col;
+    switch (p->cur.k) {
+        case TK_INT: {
+            Expr *e = new_expr(p, EX_INT, line, col);
+            e->ival = p->cur.i;
+            next(p);
+            return e;
+        }
+        case TK_FLOAT: {
+            Expr *e = new_expr(p, EX_FLOAT, line, col);
+            e->fval = p->cur.f;
+            next(p);
+            return e;
+        }
+        case TK_TRUE:
+        case TK_FALSE: {
+            Expr *e = new_expr(p, EX_BOOL, line, col);
+            e->bval = p->cur.k == TK_TRUE;
+            next(p);
+            return e;
+        }
+        case TK_STR:
+        case TK_RAWSTR: {
+            Token tok = p->cur;
+            next(p);
+            if (tok.k == TK_RAWSTR) {
+                Expr *e = new_expr(p, EX_STR, line, col);
+                StrPart *parts = (StrPart *)arena_alloc(p->a, sizeof(StrPart));
+                parts[0].lit = tok.s ? tok.s : "";
+                parts[0].e = NULL;
+                e->parts = parts;
+                e->nparts = 1;
+                return e;
+            }
+            return make_interp(p, tok);
+        }
+        case TK_LPAREN: {
+            next(p);
+            Expr *e = parse_expr(p);
+            expect(p, TK_RPAREN, "`)`");
+            return e;
+        }
+        case TK_LBRACKET: {
+            Expr *e = new_expr(p, EX_LIST, line, col);
+            next(p);
+            Expr **items = NULL;
+            int n = 0, cap = 0;
+            while (p->cur.k != TK_RBRACKET && p->cur.k != TK_EOF) {
+                if (n == cap) {
+                    int nc = cap ? cap * 2 : 8;
+                    Expr **ni = (Expr **)arena_alloc(p->a, sizeof(Expr *) * (size_t)nc);
+                    if (items) memcpy(ni, items, sizeof(Expr *) * (size_t)n);
+                    items = ni;
+                    cap = nc;
+                }
+                items[n++] = parse_expr(p);
+                if (!accept(p, TK_COMMA)) break;
+            }
+            expect(p, TK_RBRACKET, "`]`");
+            e->args = items;
+            e->nargs = n;
+            return e;
+        }
+        case TK_PIPE: {
+            /* lambda |a: T, b: T| expr */
+            Expr *e = new_expr(p, EX_LAMBDA, line, col);
+            next(p);
+            Param *ps = (Param *)arena_alloc(p->a, sizeof(Param) * 16);
+            int n = 0;
+            while (p->cur.k != TK_PIPE && p->cur.k != TK_EOF) {
+                if (p->cur.k != TK_IDENT) break;
+                Param *pr = &ps[n++];
+                pr->name = p->cur.s;
+                pr->line = p->cur.line;
+                next(p);
+                if (accept(p, TK_COLON)) pr->ty = parse_type(p);
+                else pr->ty = mk_type(p, TY_ERR, "?", NULL, NULL);
+                if (!accept(p, TK_COMMA)) break;
+            }
+            expect(p, TK_PIPE, "`|`");
+            e->lparams = ps;
+            e->nlparams = n;
+            e->rhs = parse_expr(p);
+            return e;
+        }
+        case TK_IF: {
+            Expr *e = new_expr(p, EX_IF, line, col);
+            next(p);
+            int saved = p->allow_struct_lit;
+            p->allow_struct_lit = 0;
+            e->cond = parse_expr(p);
+            p->allow_struct_lit = saved;
+            e->then_block = parse_block(p);
+            if (accept(p, TK_ELSE)) {
+                if (p->cur.k == TK_IF) {
+                    Stmt *s = new_stmt(p, ST_IF, p->cur.line, p->cur.col);
+                    Expr *nested = parse_primary(p);
+                    s->cond = nested->cond;
+                    s->then_s = nested->then_block;
+                    s->else_s = nested->else_block;
+                    e->else_block = s;
+                } else {
+                    e->else_block = parse_block(p);
+                }
+            } else {
+                err(p, "E1104", "syntax_error",
+                    "`if` used as an expression requires an `else` branch", NULL);
+            }
+            return e;
+        }
+        case TK_IDENT: {
+            const char *name = p->cur.s;
+            int is_struct_name = name[0] >= 'A' && name[0] <= 'Z';
+            next(p);
+            if (p->allow_struct_lit && p->cur.k == TK_LBRACE && is_struct_name) {
+                Expr *e = new_expr(p, EX_STRUCTLIT, line, col);
+                e->name = name;
+                next(p);
+                const char **names = (const char **)arena_alloc(p->a, sizeof(char *) * 32);
+                Expr **vals = (Expr **)arena_alloc(p->a, sizeof(Expr *) * 32);
+                int n = 0;
+                while (p->cur.k != TK_RBRACE && p->cur.k != TK_EOF) {
+                    if (p->cur.k != TK_IDENT) break;
+                    names[n] = p->cur.s;
+                    next(p);
+                    expect(p, TK_COLON, "`:`");
+                    vals[n] = parse_expr(p);
+                    n++;
+                    if (!accept(p, TK_COMMA)) break;
+                }
+                expect(p, TK_RBRACE, "`}`");
+                e->snames = names;
+                e->svals = vals;
+                e->nsvals = n;
+                return e;
+            }
+            Expr *e = new_expr(p, EX_IDENT, line, col);
+            e->name = name;
+            return e;
+        }
+        case TK_NONE: {
+            Expr *e = new_expr(p, EX_CALL, line, col);
+            e->name = "none";
+            e->nargs = 0;
+            next(p);
+            return e;
+        }
+        default:
+            err(p, "E1105", "syntax_error", "expected an expression", NULL);
+            next(p);
+            return new_expr(p, EX_ERROR, line, col);
+    }
+}
+
+static Expr *parse_postfix(P *p) {
+    Expr *e = parse_primary(p);
+    for (;;) {
+        if (p->cur.k == TK_DOT) {
+            next(p);
+            if (p->cur.k != TK_IDENT) {
+                err(p, "E1106", "syntax_error", "expected a field or method name",
+                    NULL);
+                return e;
+            }
+            const char *name = p->cur.s;
+            int line = p->cur.line, col = p->cur.col;
+            next(p);
+            if (p->cur.k == TK_LPAREN) {
+                Expr *call = new_expr(p, EX_METHOD, line, col);
+                call->lhs = e;
+                call->name = name;
+                next(p);
+                Expr **args = NULL;
+                int n = 0, cap = 0;
+                while (p->cur.k != TK_RPAREN && p->cur.k != TK_EOF) {
+                    if (n == cap) {
+                        int nc = cap ? cap * 2 : 4;
+                        Expr **na = (Expr **)arena_alloc(p->a, sizeof(Expr *) * (size_t)nc);
+                        if (args) memcpy(na, args, sizeof(Expr *) * (size_t)n);
+                        args = na;
+                        cap = nc;
+                    }
+                    args[n++] = parse_expr(p);
+                    if (!accept(p, TK_COMMA)) break;
+                }
+                expect(p, TK_RPAREN, "`)`");
+                call->args = args;
+                call->nargs = n;
+                e = call;
+            } else {
+                Expr *f = new_expr(p, EX_FIELD, line, col);
+                f->lhs = e;
+                f->field = name;
+                e = f;
+            }
+            continue;
+        }
+        if (p->cur.k == TK_LBRACKET) {
+            int line = p->cur.line, col = p->cur.col;
+            next(p);
+            Expr *idx = parse_expr(p);
+            expect(p, TK_RBRACKET, "`]`");
+            Expr *e2 = new_expr(p, EX_INDEX, line, col);
+            e2->lhs = e;
+            e2->rhs = idx;
+            e = e2;
+            continue;
+        }
+        if (p->cur.k == TK_LPAREN) {
+            int line = p->cur.line, col = p->cur.col;
+            next(p);
+            Expr *call = new_expr(p, EX_CALL, line, col);
+            call->name = e->kind == EX_IDENT ? e->name : NULL;
+            call->lhs = e;
+            Expr **args = NULL;
+            int n = 0, cap = 0;
+            while (p->cur.k != TK_RPAREN && p->cur.k != TK_EOF) {
+                if (n == cap) {
+                    int nc = cap ? cap * 2 : 4;
+                    Expr **na = (Expr **)arena_alloc(p->a, sizeof(Expr *) * (size_t)nc);
+                    if (args) memcpy(na, args, sizeof(Expr *) * (size_t)n);
+                    args = na;
+                    cap = nc;
+                }
+                args[n++] = parse_expr(p);
+                if (!accept(p, TK_COMMA)) break;
+            }
+            expect(p, TK_RPAREN, "`)`");
+            call->args = args;
+            call->nargs = n;
+            e = call;
+            continue;
+        }
+        if (p->cur.k == TK_QUESTION) {
+            Expr *e2 = new_expr(p, EX_UNARY, p->cur.line, p->cur.col);
+            e2->op = "?";
+            e2->lhs = e;
+            next(p);
+            e = e2;
+            continue;
+        }
+        break;
+    }
+    return e;
+}
+
+static Expr *parse_unary(P *p) {
+    if (p->cur.k == TK_MINUS || p->cur.k == TK_NOT) {
+        int line = p->cur.line, col = p->cur.col;
+        const char *op = p->cur.k == TK_MINUS ? "-" : "!";
+        next(p);
+        Expr *e = new_expr(p, EX_UNARY, line, col);
+        e->op = op;
+        e->lhs = parse_unary(p);
+        return e;
+    }
+    return parse_postfix(p);
+}
+
+static Expr *parse_factor(P *p) {
+    Expr *e = parse_unary(p);
+    while (p->cur.k == TK_STAR || p->cur.k == TK_SLASH || p->cur.k == TK_PERCENT) {
+        int line = p->cur.line, col = p->cur.col;
+        const char *op = p->cur.k == TK_STAR ? "*" : p->cur.k == TK_SLASH ? "/" : "%";
+        next(p);
+        Expr *b = new_expr(p, EX_BINARY, line, col);
+        b->op = op;
+        b->lhs = e;
+        b->rhs = parse_unary(p);
+        e = b;
+    }
+    return e;
+}
+
+static Expr *parse_term(P *p) {
+    Expr *e = parse_factor(p);
+    while (p->cur.k == TK_PLUS || p->cur.k == TK_MINUS) {
+        int line = p->cur.line, col = p->cur.col;
+        const char *op = p->cur.k == TK_PLUS ? "+" : "-";
+        next(p);
+        Expr *b = new_expr(p, EX_BINARY, line, col);
+        b->op = op;
+        b->lhs = e;
+        b->rhs = parse_factor(p);
+        e = b;
+    }
+    return e;
+}
+
+static Expr *parse_range(P *p) {
+    Expr *e = parse_term(p);
+    if (p->cur.k == TK_DOTDOT) {
+        int line = p->cur.line, col = p->cur.col;
+        next(p);
+        Expr *b = new_expr(p, EX_BINARY, line, col);
+        b->op = "..";
+        b->lhs = e;
+        b->rhs = parse_term(p);
+        e = b;
+    }
+    return e;
+}
+
+static Expr *parse_compare(P *p) {
+    Expr *e = parse_range(p);
+    while (p->cur.k == TK_LT || p->cur.k == TK_LE || p->cur.k == TK_GT ||
+           p->cur.k == TK_GE) {
+        int line = p->cur.line, col = p->cur.col;
+        const char *op = p->cur.k == TK_LT ? "<" : p->cur.k == TK_LE ? "<="
+                          : p->cur.k == TK_GT ? ">" : ">=";
+        next(p);
+        Expr *b = new_expr(p, EX_BINARY, line, col);
+        b->op = op;
+        b->lhs = e;
+        b->rhs = parse_range(p);
+        e = b;
+    }
+    return e;
+}
+
+static Expr *parse_equality(P *p) {
+    Expr *e = parse_compare(p);
+    while (p->cur.k == TK_EQ || p->cur.k == TK_NE) {
+        int line = p->cur.line, col = p->cur.col;
+        const char *op = p->cur.k == TK_EQ ? "==" : "!=";
+        next(p);
+        Expr *b = new_expr(p, EX_BINARY, line, col);
+        b->op = op;
+        b->lhs = e;
+        b->rhs = parse_compare(p);
+        e = b;
+    }
+    return e;
+}
+
+static Expr *parse_logic(P *p) {
+    Expr *e = parse_equality(p);
+    while (p->cur.k == TK_AND || p->cur.k == TK_OR) {
+        int line = p->cur.line, col = p->cur.col;
+        const char *op = p->cur.k == TK_AND ? "&&" : "||";
+        next(p);
+        Expr *b = new_expr(p, EX_BINARY, line, col);
+        b->op = op;
+        b->lhs = e;
+        b->rhs = parse_equality(p);
+        e = b;
+    }
+    return e;
+}
+
+static Expr *parse_pipeline(P *p) {
+    Expr *e = parse_logic(p);
+    while (p->cur.k == TK_PIPEGT) {
+        int line = p->cur.line, col = p->cur.col;
+        next(p);
+        Expr *rhs = parse_logic(p);
+        Expr *pipe = new_expr(p, EX_PIPE, line, col);
+        pipe->lhs = e;
+        pipe->rhs = rhs;
+        e = pipe;
+    }
+    return e;
+}
+
+static Expr *parse_expr(P *p) { return parse_pipeline(p); }
+
+/* ------------------------------------------------------------ patterns --- */
+static Pat *parse_patterns(P *p, int *count) {
+    Pat *pats = (Pat *)arena_alloc(p->a, sizeof(Pat) * 8);
+    int n = 0;
+    for (;;) {
+        Pat *pat = &pats[n];
+        memset(pat, 0, sizeof *pat);
+        if (p->cur.k == TK_IDENT && strcmp(p->cur.s, "_") == 0) {
+            pat->kind = 0;
+            next(p);
+        } else if (p->cur.k == TK_INT) {
+            pat->kind = 1;
+            pat->i = p->cur.i;
+            next(p);
+            if (p->cur.k == TK_DOTDOT) {
+                next(p);
+                pat->kind = 4;
+                if (p->cur.k == TK_INT) {
+                    pat->i2 = p->cur.i;
+                    next(p);
+                }
+            }
+        } else if (p->cur.k == TK_STR || p->cur.k == TK_RAWSTR) {
+            pat->kind = 2;
+            pat->s = p->cur.s;
+            next(p);
+        } else if (p->cur.k == TK_TRUE || p->cur.k == TK_FALSE) {
+            pat->kind = 3;
+            pat->b = p->cur.k == TK_TRUE;
+            next(p);
+        } else if (p->cur.k == TK_NONE) {
+            pat->kind = 8;
+            next(p);
+            if (p->cur.k == TK_LPAREN) {
+                next(p);
+                expect(p, TK_RPAREN, "`)`");
+            }
+        } else if (p->cur.k == TK_IDENT) {
+            const char *name = p->cur.s;
+            next(p);
+            if (p->cur.k == TK_LPAREN) {
+                next(p);
+                if (strcmp(name, "ok") == 0) pat->kind = 5;
+                else if (strcmp(name, "err") == 0) pat->kind = 6;
+                else if (strcmp(name, "some") == 0) pat->kind = 7;
+                else {
+                    err(p, "E1107", "syntax_error",
+                        "unknown pattern constructor (expected ok/err/some)", NULL);
+                    pat->kind = 0;
+                }
+                if (p->cur.k == TK_IDENT) {
+                    pat->bind = p->cur.s;
+                    next(p);
+                }
+                expect(p, TK_RPAREN, "`)`");
+            } else {
+                pat->kind = 9;
+                pat->bind = name;
+            }
+        } else {
+            err(p, "E1108", "syntax_error", "expected a match pattern", NULL);
+            next(p);
+            pat->kind = 0;
+        }
+        n++;
+        if (p->cur.k == TK_PIPE) {
+            next(p);
+            continue;
+        }
+        break;
+    }
+    *count = n;
+    return pats;
+}
+
+/* ----------------------------------------------------------- statements -- */
+static Stmt *parse_block(P *p) {
+    Stmt *s = new_stmt(p, ST_BLOCK, p->cur.line, p->cur.col);
+    if (!expect(p, TK_LBRACE, "`{`")) return s;
+    Stmt **items = NULL;
+    int n = 0, cap = 0;
+    while (p->cur.k != TK_RBRACE && p->cur.k != TK_EOF) {
+        Stmt *st = parse_stmt(p);
+        if (!st) break;
+        if (n == cap) {
+            int nc = cap ? cap * 2 : 8;
+            Stmt **ni = (Stmt **)arena_alloc(p->a, sizeof(Stmt *) * (size_t)nc);
+            if (items) memcpy(ni, items, sizeof(Stmt *) * (size_t)n);
+            items = ni;
+            cap = nc;
+        }
+        items[n++] = st;
+    }
+    expect(p, TK_RBRACE, "`}`");
+    s->stmts = items;
+    s->nstmts = n;
+    return s;
+}
+
+static Stmt *parse_stmt(P *p) {
+    int line = p->cur.line, col = p->cur.col;
+    switch (p->cur.k) {
+        case TK_LET: {
+            Stmt *s = new_stmt(p, ST_LET, line, col);
+            next(p);
+            if (accept(p, TK_MUT)) s->mut = 1;
+            if (p->cur.k != TK_IDENT) {
+                err(p, "E1109", "syntax_error", "expected a variable name", NULL);
+                return s;
+            }
+            s->name = p->cur.s;
+            next(p);
+            if (accept(p, TK_COLON)) s->ty = parse_type(p);
+            if (expect(p, TK_ASSIGN, "`=`")) s->init = parse_expr(p);
+            return s;
+        }
+        case TK_IF: {
+            Stmt *s = new_stmt(p, ST_IF, line, col);
+            next(p);
+            int saved = p->allow_struct_lit;
+            p->allow_struct_lit = 0;
+            s->cond = parse_expr(p);
+            p->allow_struct_lit = saved;
+            s->then_s = parse_block(p);
+            if (accept(p, TK_ELSE)) {
+                if (p->cur.k == TK_IF) s->else_s = parse_stmt(p);
+                else s->else_s = parse_block(p);
+            }
+            return s;
+        }
+        case TK_WHILE: {
+            Stmt *s = new_stmt(p, ST_WHILE, line, col);
+            next(p);
+            int saved = p->allow_struct_lit;
+            p->allow_struct_lit = 0;
+            s->cond = parse_expr(p);
+            p->allow_struct_lit = saved;
+            s->then_s = parse_block(p);
+            return s;
+        }
+        case TK_FOR: {
+            Stmt *s = new_stmt(p, ST_FOR, line, col);
+            next(p);
+            if (p->cur.k != TK_IDENT) {
+                err(p, "E1110", "syntax_error", "expected a loop variable", NULL);
+                return s;
+            }
+            s->var = p->cur.s;
+            next(p);
+            expect(p, TK_IN, "`in`");
+            int saved = p->allow_struct_lit;
+            p->allow_struct_lit = 0;
+            Expr *iter = parse_expr(p);
+            p->allow_struct_lit = saved;
+            if (iter->kind == EX_BINARY && strcmp(iter->op, "..") == 0) {
+                s->is_range = 1;
+                s->lo = iter->lhs;
+                s->hi = iter->rhs;
+            } else {
+                s->iter = iter;
+            }
+            s->then_s = parse_block(p);
+            return s;
+        }
+        case TK_MATCH: {
+            Stmt *s = new_stmt(p, ST_MATCH, line, col);
+            next(p);
+            int saved = p->allow_struct_lit;
+            p->allow_struct_lit = 0;
+            s->subject = parse_expr(p);
+            p->allow_struct_lit = saved;
+            expect(p, TK_LBRACE, "`{`");
+            Arm *arms = (Arm *)arena_alloc(p->a, sizeof(Arm) * 32);
+            int n = 0;
+            while (p->cur.k != TK_RBRACE && p->cur.k != TK_EOF) {
+                Arm *arm = &arms[n++];
+                arm->line = p->cur.line;
+                arm->pats = parse_patterns(p, &arm->npats);
+                expect(p, TK_FATARROW, "`=>`");
+                if (p->cur.k == TK_LBRACE) {
+                    arm->body = parse_block(p);
+                } else {
+                    Stmt *wrap = new_stmt(p, ST_BLOCK, p->cur.line, p->cur.col);
+                    Stmt **one = (Stmt **)arena_alloc(p->a, sizeof(Stmt *));
+                    one[0] = parse_stmt(p);
+                    wrap->stmts = one;
+                    wrap->nstmts = 1;
+                    arm->body = wrap;
+                }
+                accept(p, TK_COMMA);
+            }
+            expect(p, TK_RBRACE, "`}`");
+            s->arms = arms;
+            s->narms = n;
+            return s;
+        }
+        case TK_RETURN: {
+            Stmt *s = new_stmt(p, ST_RETURN, line, col);
+            next(p);
+            if (p->cur.k != TK_RBRACE && p->cur.k != TK_SEMI && p->cur.k != TK_EOF)
+                s->ret = parse_expr(p);
+            return s;
+        }
+        case TK_BREAK: {
+            Stmt *s = new_stmt(p, ST_BREAK, line, col);
+            next(p);
+            return s;
+        }
+        case TK_CONTINUE: {
+            Stmt *s = new_stmt(p, ST_CONTINUE, line, col);
+            next(p);
+            return s;
+        }
+        case TK_LBRACE:
+            return parse_block(p);
+        case TK_SEMI:
+            next(p);
+            return parse_stmt(p);
+        default: {
+            Expr *e = parse_expr(p);
+            if (p->cur.k == TK_ASSIGN || p->cur.k == TK_PLUSEQ ||
+                p->cur.k == TK_MINUSEQ || p->cur.k == TK_STAREQ ||
+                p->cur.k == TK_SLASHEQ) {
+                Stmt *s = new_stmt(p, ST_ASSIGN, line, col);
+                s->target = e;
+                switch (p->cur.k) {
+                    case TK_ASSIGN: s->op = "="; break;
+                    case TK_PLUSEQ: s->op = "+="; break;
+                    case TK_MINUSEQ: s->op = "-="; break;
+                    case TK_STAREQ: s->op = "*="; break;
+                    default: s->op = "/="; break;
+                }
+                next(p);
+                s->value = parse_expr(p);
+                return s;
+            }
+            Stmt *s = new_stmt(p, ST_EXPR, line, col);
+            s->expr = e;
+            return s;
+        }
+    }
+}
+
+/* ------------------------------------------------------------ top level -- */
+static void parse_import(P *p) {
+    next(p);
+    Buf b;
+    buf_init(&b);
+    if (p->cur.k == TK_IDENT) {
+        buf_puts(&b, p->cur.s);
+        next(p);
+        while (p->cur.k == TK_DOT) {
+            next(p);
+            if (p->cur.k != TK_IDENT) break;
+            buf_putc(&b, '.');
+            buf_puts(&b, p->cur.s);
+            next(p);
+        }
+    }
+    p->p->imports = (const char **)realloc(
+        p->p->imports, sizeof(char *) * (size_t)(p->p->nimports + 1));
+    p->p->imports[p->p->nimports++] = arena_strdup(p->a, b.data ? b.data : "");
+    buf_free(&b);
+}
+
+static void parse_struct(P *p) {
+    int line = p->cur.line;
+    next(p);
+    if (p->cur.k != TK_IDENT) {
+        err(p, "E1111", "syntax_error", "expected a struct name", NULL);
+        return;
+    }
+    StructDecl *s = (StructDecl *)arena_alloc(p->a, sizeof(StructDecl));
+    s->name = p->cur.s;
+    s->line = line;
+    next(p);
+    expect(p, TK_LBRACE, "`{`");
+    FieldDecl *fields = (FieldDecl *)arena_alloc(p->a, sizeof(FieldDecl) * 64);
+    Expr **invs = (Expr **)arena_alloc(p->a, sizeof(Expr *) * 16);
+    int nf = 0, ni = 0;
+    while (p->cur.k != TK_RBRACE && p->cur.k != TK_EOF) {
+        if (p->cur.k == TK_INVARIANT) {
+            next(p);
+            invs[ni++] = parse_expr(p);
+            continue;
+        }
+        if (p->cur.k != TK_IDENT) {
+            err(p, "E1112", "syntax_error", "expected a field declaration", NULL);
+            next(p);
+            continue;
+        }
+        FieldDecl *f = &fields[nf];
+        f->name = p->cur.s;
+        f->line = p->cur.line;
+        next(p);
+        expect(p, TK_COLON, "`:`");
+        f->ty = parse_type(p);
+        if (accept(p, TK_ASSIGN)) f->def = parse_expr(p);
+        nf++;
+    }
+    expect(p, TK_RBRACE, "`}`");
+    s->fields = fields;
+    s->nfields = nf;
+    s->invs = invs;
+    s->ninvs = ni;
+    p->p->structs = (StructDecl **)realloc(
+        p->p->structs, sizeof(StructDecl *) * (size_t)(p->p->nstructs + 1));
+    p->p->structs[p->p->nstructs++] = s;
+}
+
+static void parse_const(P *p) {
+    int line = p->cur.line;
+    next(p);
+    if (p->cur.k != TK_IDENT) {
+        err(p, "E1113", "syntax_error", "expected a constant name", NULL);
+        return;
+    }
+    ConstDecl *c = (ConstDecl *)arena_alloc(p->a, sizeof(ConstDecl));
+    c->name = p->cur.s;
+    c->line = line;
+    next(p);
+    expect(p, TK_COLON, "`:`");
+    c->ty = parse_type(p);
+    expect(p, TK_ASSIGN, "`=`");
+    c->init = parse_expr(p);
+    p->p->consts = (ConstDecl **)realloc(
+        p->p->consts, sizeof(ConstDecl *) * (size_t)(p->p->nconsts + 1));
+    p->p->consts[p->p->nconsts++] = c;
+}
+
+static void parse_fn(P *p) {
+    int line = p->cur.line, col = p->cur.col;
+    next(p);
+    if (p->cur.k != TK_IDENT) {
+        err(p, "E1114", "syntax_error", "expected a function name", NULL);
+        return;
+    }
+    FnDecl *f = (FnDecl *)arena_alloc(p->a, sizeof(FnDecl));
+    f->name = p->cur.s;
+    f->line = line;
+    f->col = col;
+    next(p);
+    expect(p, TK_LPAREN, "`(`");
+    Param *params = (Param *)arena_alloc(p->a, sizeof(Param) * 32);
+    int n = 0;
+    while (p->cur.k != TK_RPAREN && p->cur.k != TK_EOF) {
+        if (p->cur.k != TK_IDENT) {
+            err(p, "E1115", "syntax_error", "expected a parameter name", NULL);
+            break;
+        }
+        params[n].name = p->cur.s;
+        params[n].line = p->cur.line;
+        next(p);
+        expect(p, TK_COLON, "`:`");
+        params[n].ty = parse_type(p);
+        n++;
+        if (!accept(p, TK_COMMA)) break;
+    }
+    expect(p, TK_RPAREN, "`)`");
+    f->params = params;
+    f->nparams = n;
+    if (accept(p, TK_ARROW)) f->ret = parse_type(p);
+    else f->ret = mk_type(p, TY_VOID, "void", NULL, NULL);
+
+    Expr **reqs = (Expr **)arena_alloc(p->a, sizeof(Expr *) * 16);
+    Expr **ens = (Expr **)arena_alloc(p->a, sizeof(Expr *) * 16);
+    int nreq = 0, nens = 0;
+    for (;;) {
+        if (p->cur.k == TK_REQUIRES) {
+            next(p);
+            reqs[nreq++] = parse_expr(p);
+            continue;
+        }
+        if (p->cur.k == TK_ENSURES) {
+            next(p);
+            ens[nens++] = parse_expr(p);
+            continue;
+        }
+        break;
+    }
+    f->reqs = reqs;
+    f->nreqs = nreq;
+    f->ens = ens;
+    f->nens = nens;
+
+    if (p->cur.k == TK_LBRACE) f->body = parse_block(p);
+    else if (accept(p, TK_SEMI)) f->is_extern = 1;
+    else err(p, "E1116", "syntax_error", "expected a function body", NULL);
+
+    p->p->fns = (FnDecl **)realloc(p->p->fns,
+                                   sizeof(FnDecl *) * (size_t)(p->p->nfns + 1));
+    p->p->fns[p->p->nfns++] = f;
+}
+
+Program *parse_program(Arena *a, Diags *d, const char *path, const char *src,
+                       size_t len) {
+    P p;
+    memset(&p, 0, sizeof p);
+    p.a = a;
+    p.d = d;
+    p.allow_struct_lit = 1;
+    Program *prog = (Program *)arena_alloc(a, sizeof(Program));
+    prog->path = path;
+    p.p = prog;
+    lexer_init(&p.lx, a, d, path, src, len, 1, 1);
+    next(&p);
+    while (p.cur.k != TK_EOF) {
+        if (p.cur.k == TK_IMPORT) {
+            parse_import(&p);
+            continue;
+        }
+        if (p.cur.k == TK_CONST) {
+            parse_const(&p);
+            continue;
+        }
+        if (p.cur.k == TK_STRUCT) {
+            parse_struct(&p);
+            continue;
+        }
+        if (p.cur.k == TK_FN) {
+            parse_fn(&p);
+            continue;
+        }
+        if (p.cur.k == TK_SEMI) {
+            next(&p);
+            continue;
+        }
+        {
+            char msg[200];
+            snprintf(msg, sizeof msg,
+                     "expected a top-level declaration (import, const, struct, "
+                     "fn) but found %s",
+                     tok_kind_name(p.cur.k));
+            err(&p, "E1117", "syntax_error", msg, NULL);
+        }
+        while (p.cur.k != TK_EOF && p.cur.k != TK_FN && p.cur.k != TK_STRUCT &&
+               p.cur.k != TK_CONST && p.cur.k != TK_IMPORT)
+            next(&p);
+    }
+    return prog;
+}
