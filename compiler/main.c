@@ -592,6 +592,8 @@ static const char *INIT_UTIL =
 static const char *INIT_AGENTS =
     "# AGENTS.md — writing Lyn\n"
     "\n"
+    "[![Lyn](https://raw.githubusercontent.com/EXELYN404/lyn-lang/main/assets/logo.svg)](https://github.com/EXELYN404/lyn-lang)\n"
+    "\n"
     "This project is written in **Lyn** (`.lyn`, compiler `lyn`). Lyn compiles to\n"
     "native binaries through C99. Write Lyn, never C.\n"
     "\n"

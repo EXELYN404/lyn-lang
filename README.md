@@ -1,220 +1,406 @@
-# Lyn
+<p align="center">
+  <img src="assets/logo.svg" width="64" height="64" alt="Lyn interlocking ribbon L">
+</p>
 
-**Ultra-lightweight, contract-verified compiled programming language for autonomous AI agents.**
+<p align="center">
+  <img src="assets/banner.svg" alt="Lyn — Compiled Systems Language" width="100%">
+</p>
 
-by **EXELYN RESEARCH** · `.lyn` · `lyn`
+<p align="center">
+  <a href="https://github.com/EXELYN404/lyn-lang/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/release-v1.0.0-0284C7?style=flat-square" alt="Release v1.0.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0F172A?style=flat-square" alt="License Apache-2.0"></a>
+  <img src="https://img.shields.io/badge/platform-Linux%20x86__64-0F172A?style=flat-square" alt="Platform Linux x86_64">
+  <img src="https://img.shields.io/badge/compiler-303%20KB-0F172A?style=flat-square" alt="Compiler 303 KB">
+  <img src="https://img.shields.io/badge/tests-42%2F42%20%C2%B7%20ASan%2032%2F32-22C55E?style=flat-square" alt="Tests passing">
+</p>
 
-Lyn is a statically typed language that compiles to native standalone binaries in
-milliseconds. It exists because AI agents now write most of the code, and no
-human reviews every line. Lyn answers that with **design-by-contract built into
-the language** — `requires`, `ensures`, `invariant` — verified statically where
-possible, proven at runtime everywhere else, and reported as machine-readable
-JSON so an agent can heal its own code.
+<p align="center">
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#contracts">Contracts</a> ·
+  <a href="#ai-diagnostics">AI Diagnostics</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
+  <a href="#full-stack-example">Full-Stack Example</a>
+</p>
+
+Lyn is a compiled systems language for programs that need to be small, fast to build, and verifiable. The compiler emits C99, so the output is a native binary that links libc and nothing else; memory is managed by deterministic ARC, with no tracing collector and no lifetime syntax. Contracts are part of the type system: `requires`, `ensures`, `invariant`, and `old` are checked by the compiler and surfaced as structured JSON for editors, CI, and AI agents.
 
 ```
-Source (.lyn) → Lexer → Parser (AST) → Type & Contract Verifier
-              → ARC Pass → C99 Emitter → cc → Native binary
+source (.lyn) → lexer → parser → type + contract verifier
+              → ARC pass → C99 emitter → system cc → native binary
 ```
 
-No LLVM. No Rust toolchain. No GC. A ~303 KB C11 compiler that emits C99 and
-lets `cc` finish the job.
+The compiler is a single C11 executable. There is no LLVM dependency, no package manager in the build path, and no runtime VM. A release build of a small service is one `cc` invocation.
 
-## How Lyn compares
+---
 
-| | **Lyn** | **Rust** | **Go** | **C++20** | **Zig** | **Anthropic Rattle** |
-| --- | --- | --- | --- | --- | --- | --- |
-| Backend | C99 + ARC | LLVM | native + GC | LLVM/GCC | LLVM/self-hosted | research (AnTT → x86) |
-| Memory model | ARC + scope destructors | borrow checker, `'a` lifetimes | tracing GC | manual / RAII | manual allocators, `comptime` | dependent types |
-| Contracts in-language | `requires` / `ensures` / `invariant` / `old` | no (external crates) | no | no (C++26 contracts pending) | no | yes, proof-oriented |
-| Compiler / toolchain | ~303 KB + system `cc` | > 500 MB rustup + cargo | ~200–400 MB SDK | 100s MB GCC/Clang | ~50–100 MB | research preview |
-| Compile model | milliseconds, one C99 unit | seconds, LLVM | fast | seconds, templates | fast | research |
-| AI-readable diagnostics | `--ai-json` native | `cargo --message-format=json` | plain text | plain text | plain text | research |
-| Learning curve | small | steep (`'a`, traits, `Send`/`Sync`) | small | very steep | moderate/steep | research |
-| Production packaging | single binary, `install.sh`, Docker | mature | mature | mature | growing | not packaged for general SaaS |
-| Best fit | contract-checked AI agents, SaaS, tooling | systems, zero-cost abstractions | services, CLIs | maximum control, legacy | C interop, embedded | formal-methods research |
+## Quickstart
 
-Lyn does not try to beat Rust on raw systems control or Go on ecosystem size. It
-targets the gap those languages leave for **AI-written application code**: a
-small compiler, contracts the model can read back, millisecond builds, and a
-single binary that runs anywhere a C compiler exists.
+### Install
 
-## Measured on this machine
-
-Run `./benchmarks/run_benchmarks.sh` to reproduce. The workload is recursive
-`fib(32)` in a release build (median of 3 runs), plus a minimal keep-alive HTTP
-handler measured with 5,000 requests over 50 connections. Rust, Go, Zig and
-Rattle are **not installed in this environment**, so they are not presented as
-measured numbers; their entries below are architectural/ecosystem baselines.
-
-| Language | Compile ms | Peak compile RSS | Binary KB | `fib(32)` ms | HTTP req/s | HTTP p99 ms |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Lyn** | 77 | 27 MB | 87 | 4 | 16,677 | 1.03 |
-| C (gcc -O2) | 64 | 26 MB | 16 | 4 | 21,978 | 2.83 |
-| C++ (g++ -O2) | 75 | 28 MB | 16 | 4 | 21,711 | 2.55 |
-| Rust | not installed | ~500 MB+ toolchain | ~300–500 typical | baseline: LLVM `-O2` | baseline: actix/warp 10k–100k+ | baseline: framework dependent |
-| Go | not installed | ~200–400 MB SDK | ~2–8 MB static | baseline: GC runtime | baseline: net/http 10k–100k+ | baseline: GC pauses |
-| Zig | not installed | ~50–100 MB | small | baseline: LLVM `-O2` | baseline: std.http / zap | baseline: manual arenas |
-| Anthropic Rattle | not installed | research preview | n/a | n/a | n/a | research; not production-packaged |
-
-The **SaaS workload** is the real proof: `examples/exelyn_agent_cloud` (auth,
-credits, keys, agents, SSE, embedded SPA) builds with `--release` in **~0.50 s**
-and produces a **~171 KB** standalone binary. The concurrency suite sustains
-**~6k req/s** at **p99 ~20 ms** with 100 in-flight connections and zero
-failures.
-
-## Install
+From a checkout:
 
 ```sh
+git clone https://github.com/EXELYN404/lyn-lang.git
+cd lyn-lang
+./install.sh
+lyn doctor
+```
+
+From the release tarball:
+
+```sh
+curl -L -o lyn.tar.gz \
+  https://github.com/EXELYN404/lyn-lang/releases/download/v1.0.0/lyn-linux-x86_64.tar.gz
+tar -xzf lyn.tar.gz
+cd lyn-linux-x86_64
 ./install.sh
 ```
 
-The installer builds `lyn` with `-O2 -s`, then installs:
+`install.sh` installs the compiler to `/usr/local/bin/lyn` when run as root, or `~/.local/bin/lyn` otherwise. It places `runtime/`, `std/`, and `SPEC.md` under the matching `share/lyn` prefix. Override with `LYN_PREFIX=/opt/lyn ./install.sh`.
 
-- `/usr/local/bin/lyn` when run as root, otherwise `~/.local/bin/lyn`
-- `runtime/`, `std/` and `SPEC.md` to `/usr/local/share/lyn` or
-  `~/.local/share/lyn`
+The only host dependency is a C11 compiler: `cc`, `gcc`, or `clang`.
 
-Override the prefix with `LYN_PREFIX=/opt/lyn ./install.sh`. Resolution order
-for runtime and stdlib is `LYN_HOME`, then `../share/lyn` relative to the
-executable, then `/usr/local/share/lyn`.
+### Create a project
 
 ```sh
-lyn doctor       # version, LYN_HOME, cc, ASan, readiness
+lyn init hello
+cd hello
+lyn run src/main.lyn
 ```
 
-Requires a C11 compiler (`cc`/`gcc`/`clang`). That is the entire dependency list.
+`lyn init` writes `lyn.toml`, `src/main.lyn`, `src/util.lyn`, and an `AGENTS.md` guide for coding agents. The generated project is already split across modules.
 
-## 60-second tour
+### Check the installation
+
+```sh
+lyn doctor
+```
+
+```text
+lyn doctor — 1.0.0
+  LYN_HOME         : /home/you/.local/share/lyn (LYN_HOME)
+  runtime          : /home/you/.local/share/lyn/runtime
+  std              : /home/you/.local/share/lyn/std
+  C compiler       : /usr/bin/cc
+  compiler version : cc (Debian 14.2.0-19) 14.2.0
+  AddressSanitizer : supported
+  status           : ready
+```
+
+Runtime and stdlib resolution is global: `LYN_HOME` first, then `../share/lyn` relative to the `lyn` executable, then `/usr/local/share/lyn`.
+
+---
+
+## Contracts
+
+Contracts are written next to the function or struct they protect. They are not comments and they are not a separate specification file.
 
 ```lyn
 import std.io
-import std.crypto
 
-struct ApiKey {
-    id: str
-    quota: int = 1000
-    invariant quota >= 0
+struct Account {
+    owner: str
+    credits: int = 0
+    invariant credits >= 0
 }
 
-fn transfer_credits(balance: int, amount: int) -> Result<int>
+fn charge(balance: int, amount: int) -> Result<int>
     requires amount > 0
     requires balance >= amount
     ensures result >= 0
+    ensures result == old(balance) - amount
 {
     return ok(balance - amount)
 }
 
 fn main() -> int {
-    let mut key = ApiKey { id: "k_live_9f2" }
-    key.quota = key.quota - 250
-    io.println("key {key.id} quota {key.quota} hash {crypto.sha256(key.id)}")
+    let mut account = Account { owner: "ada", credits: 100 }
 
-    match transfer_credits(100, 30) {
-        ok(v)  => io.println("remaining {v}")
-        err(e) => io.println("failed: {e}")
+    match charge(account.credits, 30) {
+        ok(left) => {
+            account.credits = left
+            io.println("remaining {account.credits}")
+        }
+        err(e) => io.println("rejected: {e}")
     }
     return 0
 }
 ```
 
-```sh
-lyn run tour.lyn
-lyn verify tour.lyn --ai-json
-```
+- `requires` is a caller obligation. The verifier checks it where the call is visible.
+- `ensures` is a callee obligation. `result` names the return value; `old(x)` snapshots a parameter at entry.
+- `invariant` belongs to a struct and is checked on construction and field assignment.
+- Violations produce a diagnostic before code generation, or a runtime trap with exit code `3` when the value is only known at run time.
 
-A deliberate contract violation is caught before your code ever ships:
-
-```sh
-$ lyn verify bad.lyn --ai-json
-{ "ok": false, "diagnostics": [ {
-    "code": "E2003", "kind": "contract_call_violation",
-    "message": "precondition of `transfer_credits` may be violated: requires amount > 0, got amount = -5",
-    "hint": "pass amount > 0 or relax the precondition" } ] }
-```
-
-## CLI
+Run the verifier directly:
 
 ```sh
-lyn init my-app                  # scaffold lyn.toml, src/main.lyn, src/util.lyn, AGENTS.md
-lyn run src/main.lyn             # compile & run
-lyn build src/main.lyn -o app --release
+lyn verify src/main.lyn
 lyn verify src/main.lyn --ai-json
-lyn fmt src/main.lyn             # deterministic formatter
-lyn doc --ai                     # token-efficient syntax/contract/std reference
-lyn doctor                       # LYN_HOME, cc, ASan and readiness checks
 ```
 
-## Closures, modules and rate limits
+---
 
-Lambdas capture outer locals by value with ARC retain/release. They work with
-`filter`/`map`/`reduce`/`for_each`/`any`/`all`/`sort_by` and as HTTP route
-handlers:
+## AI Diagnostics
+
+`--ai-json` returns a stable, machine-readable diagnostic object. The same format is used by `lyn verify`, `lyn build`, and runtime contract failures when `LYN_AI_JSON=1` is set.
+
+```sh
+$ lyn verify src/transfer.lyn --ai-json
+```
+
+```json
+{
+  "ok": false,
+  "diagnostics": [
+    {
+      "code": "E2003",
+      "kind": "contract_call_violation",
+      "message": "precondition of `transfer` may be violated: requires amount > 0, got amount = -5",
+      "hint": "pass amount > 0 or relax the precondition",
+      "line": 18,
+      "col": 5
+    }
+  ]
+}
+```
+
+Every diagnostic carries a stable code (`E1xxx` syntax, `E2xxx` contracts, `E3xxx` types), a source location, and a hint. An agent can read the object, change one call site, and re-run the verifier without parsing compiler prose.
+
+`lyn doc --ai` prints a compact language and stdlib reference for that same loop:
+
+```sh
+lyn doc --ai
+```
+
+---
+
+## Zero-Dependency HTTP
+
+`std.net.http` is built into the compiler and runtime. A complete JSON service is one file and one binary.
 
 ```lyn
-let bonus = 7
-let adjusted = map([1, 2, 3], |x: int| x + bonus)
+import std.json
+import std.net.http
 
-let greeting = "pong"
-srv.get("/ping", |req: HttpRequest| http.text(200, greeting))
+fn health(req: HttpRequest) -> HttpResponse {
+    let body = json.object()
+    json.set_bool(body, "ok", true)
+    json.set_str(body, "service", "lyn")
+    return http.json(200, json.encode(body))
+}
+
+fn main() -> int {
+    let srv = http.server()
+
+    // Token bucket per client IP. Rejected requests get 429 + Retry-After: 1.
+    srv.rate_limit("/api", 120, 60)
+    srv.get("/api/health", health)
+
+    let greeting = "pong"
+    srv.get("/api/ping", |req: HttpRequest| http.text(200, greeting))
+
+    http.serve(srv, 8080)?
+    return 0
+}
 ```
-
-`import util` loads `util.lyn` beside the importing file (also `src/util.lyn`
-and dotted paths such as `import app.util`). Declarations merge into one
-namespace, the loader deduplicates diamond imports, and duplicate symbols are
-rejected before C99 is emitted.
-
-`srv.rate_limit(prefix, max_requests, window_sec)` installs a thread-safe
-token bucket per client IP. Rejected requests get HTTP 429 with
-`Retry-After: 1`. The SaaS example applies it to `/api/playground`.
-
-## Layout
-
-```
-compiler/   C11 compiler: lexer, parser, verifier, ARC pass, C99 emitter, CLI
-runtime/    lyn_runtime.{h,c}: ARC strings/lists/maps, JSON, SHA-256, WAL store, HTTP
-std/        Lyn-level std module surface (documentation + typed stubs)
-tests/      contract, memory-safety (ASan) and concurrency test suites
-examples/   exelyn_agent_cloud — full-stack AI agent SaaS written 100% in Lyn
-SPEC.md     the language specification
-```
-
-## The proof
-
-`examples/exelyn_agent_cloud` is a complete Dark Liquid Glass AI-agent SaaS —
-auth, credits, API keys, agents, verification logs, SSE streaming, embedded SPA —
-served from **one 100% Lyn binary**, with contracts on every business rule.
 
 ```sh
-lyn build examples/exelyn_agent_cloud/src/main.lyn -o dist/exelyn-agent-cloud --release
-./dist/exelyn-agent-cloud            # http://localhost:8080
-python3 examples/exelyn_agent_cloud/tests/e2e.py  http://127.0.0.1:8080
+lyn build src/main.lyn -o api --release
+./api
+curl -s http://127.0.0.1:8080/api/health
+```
+
+The HTTP layer includes keep-alive, a worker pool, path parameters, SSE, static mounts, and per-IP rate limits. Handlers can be named functions or lambdas that capture local state by value; captured values are retained and released by ARC.
+
+---
+
+## Benchmarks
+
+<p align="center">
+  <img src="assets/metrics.svg" alt="Lyn measured profile: 81 ms compile, 27 MB peak RSS, 87 KB CLI binary, 15,336 req/s at 1.06 ms p99" width="100%">
+</p>
+
+Measured on the release build with `cc -O2` on an x86_64 Linux host. The benchmark source is in `benchmarks/` and can be reproduced with `./benchmarks/run_benchmarks.sh`.
+
+| Measured on this host | Compile ms | Peak RSS MB | Binary KB | fib(32) ms | HTTP req/s | p99 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Lyn** | **81** | **27** | **87** | **4** | **15,336** | **1.06** |
+| C (gcc -O2) | 64 | 26 | 16 | 4 | 19,740 | 3.80 |
+| C++ (g++ -O2) | 77 | 28 | 16 | 4 | 19,962 | 2.71 |
+
+| Lyn product profile | Result |
+| --- | ---: |
+| SaaS build, full example | **0.50 s** |
+| SaaS binary, SPA + contracts | **171 KB** |
+| Concurrency suite, 100 connections | **~5.6k req/s, p99 ~22 ms, 0 failures** |
+| Compiler binary, `-O2 -s` | **303 KB** |
+
+The numbers describe a specific machine and workload. They are useful for tracking regressions and for sizing a build step, not for ranking languages in the abstract.
+
+---
+
+## Architecture
+
+Lyn, Rust, Go, Zig, C++20, and Anthropic Rattle solve different parts of the systems problem. The matrix below compares design choices, not benchmark scores.
+
+| | **Lyn** | **Rust** | **Go** | **Zig** | **C++20** | **Anthropic Rattle** |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Memory management** | Deterministic ARC + scope destructors; no GC, no lifetime annotations | Ownership + borrow checker; compile-time lifetimes; deterministic drops | Concurrent tracing GC; escape analysis | Manual allocation; explicit allocators; `defer` | Manual / RAII; deterministic destruction | Proof-oriented runtime; dependent-type research |
+| **Compilation pipeline** | Lexer → parser → type + contract verifier → ARC pass → C99 → system `cc` | HIR → MIR → LLVM; monomorphization | SSA → native backend; fast package compilation | LLVM or self-hosted backend; `comptime` | Templates → LLVM / GCC / MSVC; heavy header model | AnTT dependent types → x86; research pipeline |
+| **Built-in contracts** | `requires` / `ensures` / `invariant` / `old`; static checks plus runtime guards | None in the language; external crates and macros | None in the language | None in the language | None until C++26 contracts | Dependent types and formal proof obligations |
+| **Machine diagnostics** | `--ai-json` with code, kind, message, line, col, hint | `cargo --message-format=json`; rustc text output | Compiler text; `go vet -json` | Compiler text; verbose build output | Compiler text; clang `-fdiagnostics-format=json` | Type errors and proof obligations |
+| **Binary footprint** | 87 KB minimal CLI; 171 KB full SaaS | 300 KB to several MB depending on std and allocator | 2–8 MB static; runtime included | Small; libc and allocator dependent | 16 KB minimal plus libc/libstdc++ | Research artifact; no production packaging |
+
+Lyn targets a narrower point in that space: a small compiler, millisecond builds, contracts that application code can actually use, and a single native binary for services and tooling. It does not attempt Rust's zero-cost generic model, Go's ecosystem, Zig's comptime, or C++'s raw control.
+
+---
+
+<details>
+<summary><strong>CLI reference</strong></summary>
+
+<br>
+
+| Command | Purpose |
+| --- | --- |
+| `lyn init <project>` | Scaffold `lyn.toml`, `src/main.lyn`, `src/util.lyn`, `AGENTS.md` |
+| `lyn run <file>` | Compile and execute in one step |
+| `lyn build <file> -o <out> [--release] [--asan]` | Emit a native binary; keep the generated C with `LYN_KEEP_C=1` |
+| `lyn verify <file> [--ai-json]` | Parse, type-check, and verify contracts without emitting a binary |
+| `lyn fmt <file>` | Deterministic formatter; `--check` for CI |
+| `lyn doc [--ai]` | Print the language, contract, and stdlib reference |
+| `lyn doctor` | Report version, `LYN_HOME`, C compiler, ASan support, readiness |
+
+</details>
+
+<details>
+<summary><strong>Standard library</strong></summary>
+
+<br>
+
+`std.*` modules are built into the compiler and runtime. Importing them does not read files from disk; the `std/` directory is an offline reference for editors and agents.
+
+| Module | Import | Surface |
+| --- | --- | --- |
+| io | `import std.io` | Printing, stdin, args, environment, process exit |
+| fs | `import std.fs` | File and directory operations |
+| json | `import std.json` | JSON values, parsing, encoding, typed setters |
+| crypto | `import std.crypto` | SHA-256, HMAC, random tokens |
+| db.sqlite | `import std.db.sqlite` | Embedded JSON document store with WAL replay |
+| net.http | `import std.net.http` | HTTP server, routing, SSE, static mounts, rate limits |
+| ai | `import std.ai` | Tool schemas, argument validation, JSON repair |
+
+Run `lyn doc --ai` for exact signatures.
+
+</details>
+
+<details>
+<summary><strong>Modules, closures, and rate limits</strong></summary>
+
+<br>
+
+`import util` loads `util.lyn` beside the importing file. The loader also checks `src/util.lyn` and dotted paths such as `import app.util`. Declarations merge into one namespace, diamond imports are deduplicated, and duplicate symbols are rejected before C99 is emitted.
+
+Lambdas capture outer locals by value. ARC retains the captured values when the closure is created and releases them when the environment is dropped. They work with `filter`, `map`, `reduce`, `for_each`, `any`, `all`, `sort_by`, and HTTP route handlers.
+
+```lyn
+import std.net.http
+
+fn main() -> int {
+    let bonus = 7
+    let adjusted = map([1, 2, 3], |x: int| x + bonus)
+    let srv = http.server()
+    let greeting = "pong"
+    srv.get("/ping", |req: HttpRequest| http.text(200, greeting))
+    return 0
+}
+```
+
+`srv.rate_limit(prefix, max_requests, window_sec)` installs a thread-safe token bucket per client IP. Rejected requests receive HTTP 429 with `Retry-After: 1`.
+
+</details>
+
+---
+
+## Full-Stack Example
+
+<a id="full-stack-example"></a>
+
+`examples/exelyn_agent_cloud` is a complete AI-agent SaaS written in Lyn: authentication, credit accounting, API keys, agent CRUD, verification logs, SSE streaming, and an embedded Dark Liquid Glass SPA. The server, data layer, contracts, and frontend compile into one binary.
+
+<p align="center">
+  <img src="examples/exelyn_agent_cloud/docs/landing.png" alt="Exelyn Agent Cloud landing page" width="100%">
+</p>
+
+| Layer | Implementation |
+| --- | --- |
+| HTTP server | `std.net.http` — worker pool, routing, path params, SSE, keep-alive |
+| Persistence | `std.db.sqlite` — WAL log with in-memory index, replayed on start-up |
+| Auth | SHA-256 password hashing, bearer session tokens |
+| Billing | Contract-verified credit ledger, five credits per verified run |
+| API keys | `lyn_sk_` tokens with quota guarded by a struct invariant |
+| Frontend | Dark Liquid Glass SPA embedded in the binary at `/` and `/app` |
+| Rate limiting | `/api/playground` protected by `server.rate_limit` |
+
+```sh
+lyn build examples/exelyn_agent_cloud/src/main.lyn \
+  -o dist/exelyn-agent-cloud --release
+./dist/exelyn-agent-cloud          # http://localhost:8080
+```
+
+```sh
+python3 examples/exelyn_agent_cloud/tests/e2e.py http://127.0.0.1:8080
 python3 examples/exelyn_agent_cloud/tests/load.py http://127.0.0.1:8080 100
 ```
+
+The example is 1,732 lines of Lyn. The release binary is 171 KB and links only libc. The E2E suite walks signup → login → agent CRUD → key issue → contract-verified run → credit ledger → stats/logs → playground → SSE → cross-account isolation → teardown.
+
+---
 
 ## Verification
 
 ```sh
-python3 tests/run_tests.py        # language + contract suite (42)
-python3 tests/run_asan.py         # same suite with -fsanitize=address (32)
-python3 tests/http/load_test.py   # 2,000 requests, 100 concurrent connections
-python3 tests/http/rate_limit_test.py  # burst -> 200, overflow -> 429
+python3 tests/run_tests.py                       # language + contract suite
+python3 tests/run_asan.py                        # same suite with AddressSanitizer
+python3 tests/http/load_test.py                  # 2,000 requests, 100 connections
+python3 tests/http/rate_limit_test.py            # burst -> 200, overflow -> 429
 python3 examples/exelyn_agent_cloud/tests/e2e.py http://127.0.0.1:8080
-python3 examples/exelyn_agent_cloud/tests/load.py http://127.0.0.1:8080 100
-./benchmarks/run_benchmarks.sh    # empirical multi-language table
+./benchmarks/run_benchmarks.sh                   # empirical benchmark table
 ```
 
-Measured on this machine (release build, `cc -O2`):
+Current results:
 
-| Metric | Value |
-| --- | --- |
-| Compiler binary | 303 KB |
-| `lyn build` SaaS example | 0.50 s |
-| Output binary (SaaS, embedded SPA + contracts) | 171 KB |
-| Minimal HTTP handler | 16.7k req/s, p99 1.03 ms |
-| Concurrency suite (100 connections) | ~6k req/s, p99 ~20 ms, 0 errors / 2000 req |
-| ASan suite | 32/32, zero leaks |
-| SaaS E2E | 47/47 checks, 0 failures |
+| Suite | Result |
+| --- | ---: |
+| Language + contracts | 42 / 42 |
+| AddressSanitizer | 32 / 32, zero leaks |
+| HTTP concurrency | 2,000 requests, 0 failures |
+| Rate limiter | Burst of 3 → 200, overflow → 429 |
+| Exelyn Agent Cloud E2E | 47 / 47 |
+
+---
+
+## Project Layout
+
+```
+compiler/   C11 compiler: lexer, parser, verifier, ARC pass, C99 emitter, CLI
+runtime/    ARC strings/lists/maps, JSON, SHA-256, WAL store, HTTP server
+std/        Lyn-level std module surface and offline reference
+tests/      Contract, memory-safety, and concurrency suites
+examples/   exelyn_agent_cloud — full-stack AI agent SaaS in Lyn
+assets/     Logo, banner, and metrics SVGs
+SPEC.md     Language specification
+```
+
+The language specification is in [SPEC.md](SPEC.md). The compiler is C11; the generated code is C99. `lyn doctor` is the fastest way to check a new host.
+
+---
 
 ## License
 
-Apache-2.0 © 2026 EXELYN RESEARCH
+Apache-2.0 © 2026 **EXELYN RESEARCH**
+
+Lyn is developed by EXELYN RESEARCH. The compiler, runtime, standard library reference, and examples are released under the Apache License 2.0. See [LICENSE](LICENSE).
+
+`#SystemsProgramming` `#CompilerDesign` `#DesignByContract` `#FormalVerification` `#AIAgents` `#OpenSource` `#ExelynResearch`

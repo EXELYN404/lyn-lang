@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.svg" width="48" height="48" alt="Lyn">
+</p>
+
 # Lyn Language Specification — v1.0
 
 **EXELYN RESEARCH** · file extension `.lyn` · CLI binary `lyn`

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="lyn-logo-title">
+  <title id="lyn-logo-title">Lyn interlocking ribbon L</title>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <path d="M116 44 H148 L106 176 H180 V204 H72 Z" fill="#0F172A" stroke="#0F172A" stroke-width="4"/>
+    <path d="M140 44 H172 L130 168 H208 V196 H96 Z" fill="#0284C7" stroke="#0284C7" stroke-width="4"/>
+    <path d="M140 44 H152 L110 168 H96 Z" fill="#0EA5E9"/>
+    <path d="M130 168 H208 V176 H122 Z" fill="#0EA5E9"/>
+    <path d="M140 44 H172 L166 54 H134 Z" fill="#0EA5E9"/>
+  </g>
+</svg>

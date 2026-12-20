@@ -1,6 +1,6 @@
 # Lyn empirical benchmarks
 
-Generated: 2026-12-20T01:33:21Z
+Generated: 2026-12-20T02:10:03Z
 
 - CPU: AMD EPYC 9B14 (4 cores)
 - Lyn: lyn 1.0.0 (C11, ARC, contract-verified)
@@ -12,12 +12,12 @@ Generated: 2026-12-20T01:33:21Z
 
 | Language | Compile ms | Peak compile RSS MB | Binary KB | fib(32) ms | HTTP req/s | HTTP p99 ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Lyn | 77 | 27 | 87 | 4 | 16676.6 | 1.027 |
-| C (gcc -O2) | 64 | 26 | 16 | 4 | 21977.9 | 2.83 |
-| C++ (g++ -O2) | 75 | 28 | 16 | 4 | 21710.7 | 2.549 |
+| Lyn | 81 | 27 | 87 | 4 | 15336.4 | 1.063 |
+| C (gcc -O2) | 64 | 26 | 16 | 4 | 19739.7 | 3.803 |
+| C++ (g++ -O2) | 77 | 28 | 16 | 4 | 19962.0 | 2.712 |
 
-HTTP server build: Lyn 58ms/87KB, C 58ms/16KB, C++ 450ms/18KB.
+HTTP server build: Lyn 65ms/87KB, C 60ms/16KB, C++ 479ms/18KB.
 
-> Rust, Go, Zig and Anthropic Rattle are not installed in this environment.
+> Rust, Go, Zig and Anthropic Rattle are not present on this host.
 > Their architectural/ecosystem baselines are cited in README.md and are not
 > presented as measurements from this machine.

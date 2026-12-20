@@ -162,7 +162,7 @@ done
     echo
     echo "HTTP server build: Lyn ${lyn_http_ms}ms/${lyn_http_size}KB, C ${c_http_ms}ms/${c_http_size}KB, C++ ${cpp_http_ms}ms/${cpp_http_size}KB."
     echo
-    echo "> Rust, Go, Zig and Anthropic Rattle are not installed in this environment."
+    echo "> Rust, Go, Zig and Anthropic Rattle are not present on this host."
     echo "> Their architectural/ecosystem baselines are cited in README.md and are not"
     echo "> presented as measurements from this machine."
 } >"$OUT"

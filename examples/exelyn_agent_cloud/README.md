@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../assets/logo.svg" width="56" height="56" alt="Lyn">
+</p>
+
 # Exelyn Agent Cloud
 
 ![Landing](docs/landing.png)

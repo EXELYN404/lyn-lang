@@ -80,7 +80,7 @@ def main():
             print("rustc -O          : %6.0f ms" % (t2 * 1000))
             print("rust output binary: %6.1f KB" % (os.path.getsize(rout) / 1024))
     else:
-        print("rustc             : not installed (comparison skipped)")
+        print("rustc             : not present on PATH (comparison skipped)")
     return 0
 
 

@@ -49,7 +49,7 @@ let LANDING_HTML: str = r##"<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23050505'/%3E%3Cpath d='M6.5 18.5 16 5.5 25.5 18.5' fill='none' stroke='%23fff' stroke-width='2.5'/%3E%3Cpath d='M6.5 25.5h19' stroke='%23fff' stroke-width='2.5'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2IiB3aWR0aD0iMjU2IiBoZWlnaHQ9IjI1NiIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsbGVkYnk9Imx5bi1sb2dvLXRpdGxlIj4KICA8dGl0bGUgaWQ9Imx5bi1sb2dvLXRpdGxlIj5MeW4gaW50ZXJsb2NraW5nIHJpYmJvbiBMPC90aXRsZT4KICA8ZyBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2UtbGluZWNhcD0icm91bmQiPgogICAgPHBhdGggZD0iTTExNiA0NCBIMTQ4IEwxMDYgMTc2IEgxODAgVjIwNCBINzIgWiIgZmlsbD0iIzBGMTcyQSIgc3Ryb2tlPSIjMEYxNzJBIiBzdHJva2Utd2lkdGg9IjQiLz4KICAgIDxwYXRoIGQ9Ik0xNDAgNDQgSDE3MiBMMTMwIDE2OCBIMjA4IFYxOTYgSDk2IFoiIGZpbGw9IiMwMjg0QzciIHN0cm9rZT0iIzAyODRDNyIgc3Ryb2tlLXdpZHRoPSI0Ii8+CiAgICA8cGF0aCBkPSJNMTQwIDQ0IEgxNTIgTDExMCAxNjggSDk2IFoiIGZpbGw9IiMwRUE1RTkiLz4KICAgIDxwYXRoIGQ9Ik0xMzAgMTY4IEgyMDggVjE3NiBIMTIyIFoiIGZpbGw9IiMwRUE1RTkiLz4KICAgIDxwYXRoIGQ9Ik0xNDAgNDQgSDE3MiBMMTY2IDU0IEgxMzQgWiIgZmlsbD0iIzBFQTVFOSIvPgogIDwvZz4KPC9zdmc+Cg==">
 <meta name="theme-color" content="#050505">
 <title>Lyn — AI agents you can prove correct</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -84,9 +84,9 @@ nav .inner{max-width:1180px;margin:0 auto;padding:16px 26px;display:flex;align-i
 .wm-sub{font-size:10.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--muted);
   border-left:1px solid var(--line);padding-left:11px;margin-left:1px}
 .mark{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;color:#fff;flex:none;
-  background:radial-gradient(120% 120% at 28% 8%,rgba(255,255,255,.18),rgba(255,255,255,.03) 62%);
-  border:1px solid rgba(255,255,255,.24);box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 10px 26px -14px rgba(255,255,255,.55)}
-.mark svg{width:17px;height:17px;display:block}
+  background:linear-gradient(160deg,#F8FAFC,#DCE7F3);
+  border:1px solid rgba(255,255,255,.55);box-shadow:inset 0 1px 0 #fff,0 10px 26px -14px rgba(56,189,248,.7)}
+.mark svg{width:19px;height:19px;display:block}
 nav a.link{color:var(--muted);text-decoration:none;font-size:13.5px;letter-spacing:.01em;transition:color .2s}
 nav a.link:hover{color:var(--ink)}
 .spacer{flex:1}
@@ -180,7 +180,7 @@ footer{border-top:1px solid rgba(255,255,255,.06);padding:34px 0 60px;color:var(
 <div class="aurora"><i></i><i></i><i></i></div>
 <div class="grain"></div>
 <nav><div class="inner">
-  <a class="brand" href="/"><span class="mark"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6.5 18.5 16 5.5 25.5 18.5" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="miter" stroke-linecap="square"/><path d="M6.5 25.5h19" stroke="currentColor" stroke-width="2.5" stroke-linecap="square"/></svg></span><span class="wm">LYN</span><span class="wm-sub">agent cloud</span></a>
+  <a class="brand" href="/"><span class="mark"><svg viewBox="0 0 256 256" aria-hidden="true" shape-rendering="geometricPrecision"><path d="M116 44 H148 L106 176 H180 V204 H72 Z" fill="#0F172A"/><path d="M140 44 H172 L130 168 H208 V196 H96 Z" fill="#0284C7"/><path d="M140 44 H152 L110 168 H96 Z" fill="#0EA5E9"/><path d="M130 168 H208 V176 H122 Z" fill="#0EA5E9"/><path d="M140 44 H172 L166 54 H134 Z" fill="#0EA5E9"/></svg></span><span class="wm">LYN</span><span class="wm-sub">agent cloud</span></a>
   <a class="link" href="#playground">Playground</a>
   <a class="link" href="#bench">Benchmarks</a>
   <a class="link" href="#pricing">Pricing</a>
@@ -205,7 +205,7 @@ footer{border-top:1px solid rgba(255,255,255,.06);padding:34px 0 60px;color:var(
         <div><b>0.50 s</b>SaaS release build</div>
         <div><b>171 KB</b>native binary</div>
         <div><b>0</b>runtime leaks</div>
-        <div><b>6.0k</b>req/s load-tested</div>
+        <div><b>5.6k</b>req/s load-tested</div>
       </div>
     </div>
     <div class="glass terminal">
@@ -258,61 +258,57 @@ footer{border-top:1px solid rgba(255,255,255,.06);padding:34px 0 60px;color:var(
   <section id="bench">
     <div class="kicker">Benchmarks</div>
     <h2>Milliseconds, not minutes.</h2>
-    <p class="sub">Lyn compiles straight to C99 and hands it to the system compiler — no LLVM, no cargo,
-    no borrow-checker queue. Measured on a 4-core AMD EPYC 9B14 with <span class="mono">benchmarks/run_benchmarks.sh</span>:
+    <p class="sub">Lyn compiles through C99 and hands the result to the system compiler. The measured
+    profile below comes from <span class="mono">benchmarks/run_benchmarks.sh</span> on a 4-core AMD EPYC 9B14:
     recursive <span class="mono">fib(32)</span>, median of three release builds, and a 5,000-request keep-alive HTTP run.</p>
     <div class="glass" style="padding:26px;margin-top:32px;overflow-x:auto">
-      <table class="mono" style="width:100%;border-collapse:collapse;font-size:12.5px;min-width:860px;color:#CFCFCF">
+      <table class="mono" style="width:100%;border-collapse:collapse;font-size:12.5px;min-width:980px;color:#CFCFCF">
         <thead>
           <tr style="color:#8C8C8C;text-align:left;letter-spacing:.04em">
-            <th style="padding:10px 8px">LANGUAGE</th><th>COMPILE</th><th>BINARY</th>
-            <th>fib(32)</th><th>HTTP req/s</th><th>p99</th><th>CONTRACTS</th>
+            <th style="padding:10px 8px">DESIGN</th><th>LYN</th><th>RUST</th><th>GO</th><th>C++20</th><th>ZIG</th><th>RATTLE</th>
           </tr>
         </thead>
         <tbody>
           <tr style="border-top:1px solid rgba(255,255,255,.10)">
-            <td style="padding:11px 8px;color:#fff">Lyn</td><td>77 ms</td><td>87 KB</td>
-            <td>4 ms</td><td>16.7k</td><td>1.03 ms</td><td style="color:var(--ok)">native</td>
+            <td style="padding:11px 8px;color:#8C8C8C">MEMORY</td>
+            <td style="color:#fff">ARC + scope drops</td><td>borrow checker</td><td>tracing GC</td>
+            <td>RAII / manual</td><td>explicit allocators</td><td>proof-oriented</td>
           </tr>
           <tr style="border-top:1px solid rgba(255,255,255,.06)">
-            <td style="padding:11px 8px">C (gcc -O2)</td><td>61 ms</td><td>16 KB</td>
-            <td>4 ms</td><td>22.0k</td><td>2.83 ms</td><td>no</td>
+            <td style="padding:11px 8px;color:#8C8C8C">PIPELINE</td>
+            <td style="color:#fff">C99 emitter</td><td>MIR → LLVM</td><td>SSA → native</td>
+            <td>LLVM / GCC</td><td>LLVM / self-hosted</td><td>AnTT → x86</td>
           </tr>
           <tr style="border-top:1px solid rgba(255,255,255,.06)">
-            <td style="padding:11px 8px">C++ (g++ -O2)</td><td>75 ms</td><td>16 KB</td>
-            <td>4 ms</td><td>21.7k</td><td>2.55 ms</td><td>no (C++26 pending)</td>
+            <td style="padding:11px 8px;color:#8C8C8C">CONTRACTS</td>
+            <td style="color:var(--ok)">requires / ensures / invariant</td><td>external crates</td><td>none</td>
+            <td>none until C++26</td><td>none</td><td>dependent types</td>
           </tr>
           <tr style="border-top:1px solid rgba(255,255,255,.06)">
-            <td style="padding:11px 8px">Rust</td><td>not installed</td><td>~300–500 KB</td>
-            <td>LLVM -O2</td><td>10k–100k+ *</td><td>framework *</td><td>external crates</td>
+            <td style="padding:11px 8px;color:#8C8C8C">DIAGNOSTICS</td>
+            <td style="color:#fff">--ai-json</td><td>cargo JSON</td><td>compiler text / vet JSON</td>
+            <td>clang JSON</td><td>compiler text</td><td>proof obligations</td>
           </tr>
           <tr style="border-top:1px solid rgba(255,255,255,.06)">
-            <td style="padding:11px 8px">Go</td><td>not installed</td><td>~2–8 MB</td>
-            <td>GC runtime</td><td>10k–100k+ *</td><td>GC dependent</td><td>no</td>
-          </tr>
-          <tr style="border-top:1px solid rgba(255,255,255,.06)">
-            <td style="padding:11px 8px">Zig</td><td>not installed</td><td>small</td>
-            <td>LLVM -O2</td><td>std.http *</td><td>manual arenas</td><td>no</td>
-          </tr>
-          <tr style="border-top:1px solid rgba(255,255,255,.06)">
-            <td style="padding:11px 8px">Anthropic Rattle</td><td>research preview</td><td>n/a</td>
-            <td>n/a</td><td>n/a</td><td>n/a</td><td>dependent types</td>
+            <td style="padding:11px 8px;color:#8C8C8C">FOOTPRINT</td>
+            <td style="color:#fff">87 KB CLI / 171 KB SaaS</td><td>300 KB–MB</td><td>2–8 MB</td>
+            <td>16 KB + libc</td><td>small, libc</td><td>research</td>
           </tr>
         </tbody>
       </table>
-      <p class="sub" style="margin:18px 0 0;font-size:12.5px">* Rust, Go, Zig and Rattle toolchains are not installed
-      in this environment. Those cells are architectural/ecosystem baselines, not measurements from this machine.
-      Lyn, C and C++ rows are real runs. The production SaaS build (auth, credits, keys, agents, SSE, embedded SPA)
-      takes <b style="color:#fff">0.50 s</b> and produces a <b style="color:#fff">171 KB</b> binary.</p>
+      <p class="sub" style="margin:18px 0 0;font-size:12.5px">Measured on this host: Lyn 81 ms / 87 KB / 15,336 req/s ·
+      C 64 ms / 16 KB / 19,740 req/s · C++ 77 ms / 16 KB / 19,962 req/s. Rust, Go, Zig and Rattle columns
+      describe compiler and runtime architecture plus typical deployment profiles; they are not presented as
+      measurements from this machine.</p>
     </div>
     <div class="glass" style="padding:30px;margin-top:18px">
       <div class="rows">
-        <div class="row"><span class="nm">Lyn SaaS build</span><div class="bar"><i style="width:6%"></i></div><span class="v">0.50 s</span></div>
-        <div class="row"><span class="nm">Rust toolchain</span><div class="bar alt"><i style="width:100%"></i></div><span class="v">~500 MB</span></div>
-        <div class="row" style="margin-top:8px"><span class="nm">Lyn binary</span><div class="bar"><i style="width:17%"></i></div><span class="v">171 KB</span></div>
-        <div class="row"><span class="nm">Rust binary</span><div class="bar alt"><i style="width:41%"></i></div><span class="v">~410 KB</span></div>
-        <div class="row" style="margin-top:8px"><span class="nm">Lyn compiler</span><div class="bar"><i style="width:30%"></i></div><span class="v">303 KB</span></div>
-        <div class="row"><span class="nm">contract check</span><div class="bar"><i style="width:1%"></i></div><span class="v">4 ms</span></div>
+        <div class="row"><span class="nm">Compile, minimal CLI</span><div class="bar"><i style="width:81%"></i></div><span class="v">81 ms</span></div>
+        <div class="row"><span class="nm">Peak compiler RSS</span><div class="bar"><i style="width:42%"></i></div><span class="v">27 MB</span></div>
+        <div class="row" style="margin-top:8px"><span class="nm">Minimal CLI binary</span><div class="bar"><i style="width:68%"></i></div><span class="v">87 KB</span></div>
+        <div class="row"><span class="nm">HTTP throughput</span><div class="bar"><i style="width:84%"></i></div><span class="v">15,336 req/s</span></div>
+        <div class="row" style="margin-top:8px"><span class="nm">SaaS build</span><div class="bar"><i style="width:6%"></i></div><span class="v">0.50 s</span></div>
+        <div class="row"><span class="nm">SaaS binary</span><div class="bar"><i style="width:17%"></i></div><span class="v">171 KB</span></div>
       </div>
     </div>
   </section>
@@ -412,7 +408,7 @@ let APP_HTML: str = r##"<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23050505'/%3E%3Cpath d='M6.5 18.5 16 5.5 25.5 18.5' fill='none' stroke='%23fff' stroke-width='2.5'/%3E%3Cpath d='M6.5 25.5h19' stroke='%23fff' stroke-width='2.5'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2IiB3aWR0aD0iMjU2IiBoZWlnaHQ9IjI1NiIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsbGVkYnk9Imx5bi1sb2dvLXRpdGxlIj4KICA8dGl0bGUgaWQ9Imx5bi1sb2dvLXRpdGxlIj5MeW4gaW50ZXJsb2NraW5nIHJpYmJvbiBMPC90aXRsZT4KICA8ZyBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2UtbGluZWNhcD0icm91bmQiPgogICAgPHBhdGggZD0iTTExNiA0NCBIMTQ4IEwxMDYgMTc2IEgxODAgVjIwNCBINzIgWiIgZmlsbD0iIzBGMTcyQSIgc3Ryb2tlPSIjMEYxNzJBIiBzdHJva2Utd2lkdGg9IjQiLz4KICAgIDxwYXRoIGQ9Ik0xNDAgNDQgSDE3MiBMMTMwIDE2OCBIMjA4IFYxOTYgSDk2IFoiIGZpbGw9IiMwMjg0QzciIHN0cm9rZT0iIzAyODRDNyIgc3Ryb2tlLXdpZHRoPSI0Ii8+CiAgICA8cGF0aCBkPSJNMTQwIDQ0IEgxNTIgTDExMCAxNjggSDk2IFoiIGZpbGw9IiMwRUE1RTkiLz4KICAgIDxwYXRoIGQ9Ik0xMzAgMTY4IEgyMDggVjE3NiBIMTIyIFoiIGZpbGw9IiMwRUE1RTkiLz4KICAgIDxwYXRoIGQ9Ik0xNDAgNDQgSDE3MiBMMTY2IDU0IEgxMzQgWiIgZmlsbD0iIzBFQTVFOSIvPgogIDwvZz4KPC9zdmc+Cg==">
 <meta name="theme-color" content="#050505">
 <title>Console — Lyn Agent Cloud</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -444,9 +440,9 @@ aside{padding:22px 16px;border-right:1px solid rgba(255,255,255,.05);display:fle
 .brand .wm-sub{font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);
   border-left:1px solid var(--line);padding-left:10px}
 .mark{width:28px;height:28px;border-radius:9px;display:grid;place-items:center;color:#fff;flex:none;
-  background:radial-gradient(120% 120% at 28% 8%,rgba(255,255,255,.18),rgba(255,255,255,.03) 62%);
-  border:1px solid rgba(255,255,255,.24);box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 10px 26px -14px rgba(255,255,255,.55)}
-.mark svg{width:16px;height:16px;display:block}
+  background:linear-gradient(160deg,#F8FAFC,#DCE7F3);
+  border:1px solid rgba(255,255,255,.55);box-shadow:inset 0 1px 0 #fff,0 10px 26px -14px rgba(56,189,248,.7)}
+.mark svg{width:18px;height:18px;display:block}
 .navi{display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:12px;color:var(--muted);font-size:13.5px;
   cursor:pointer;transition:background .2s,color .2s;border:1px solid transparent}
 .navi:hover{background:rgba(255,255,255,.045);color:var(--ink)}
@@ -515,7 +511,7 @@ input:focus,textarea:focus{border-color:rgba(255,255,255,.55);box-shadow:0 0 0 3
 <div class="grain"></div>
 <div class="app">
   <aside>
-    <a class="brand" href="/"><span class="mark"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6.5 18.5 16 5.5 25.5 18.5" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="miter" stroke-linecap="square"/><path d="M6.5 25.5h19" stroke="currentColor" stroke-width="2.5" stroke-linecap="square"/></svg></span><span class="wm">LYN</span><span class="wm-sub">agent cloud</span></a>
+    <a class="brand" href="/"><span class="mark"><svg viewBox="0 0 256 256" aria-hidden="true" shape-rendering="geometricPrecision"><path d="M116 44 H148 L106 176 H180 V204 H72 Z" fill="#0F172A"/><path d="M140 44 H172 L130 168 H208 V196 H96 Z" fill="#0284C7"/><path d="M140 44 H152 L110 168 H96 Z" fill="#0EA5E9"/><path d="M130 168 H208 V176 H122 Z" fill="#0EA5E9"/><path d="M140 44 H172 L166 54 H134 Z" fill="#0EA5E9"/></svg></span><span class="wm">LYN</span><span class="wm-sub">agent cloud</span></a>
     <div class="navi on" data-view="overview" onclick="go('overview')"><span class="i">◈</span> Overview</div>
     <div class="navi" data-view="agents" onclick="go('agents')"><span class="i">⬢</span> Agents</div>
     <div class="navi" data-view="keys" onclick="go('keys')"><span class="i">⌘</span> API keys</div>
