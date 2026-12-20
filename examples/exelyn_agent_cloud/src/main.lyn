@@ -336,7 +336,7 @@ footer{border-top:1px solid rgba(255,255,255,.06);padding:34px 0 60px;color:var(
   </section>
 
   <footer>
-    <div>© 2026 EXELYN RESEARCH · Lyn 1.0 · Apache-2.0</div>
+    <div>© 2026 Exelyn-Research · Lyn 1.0 · Apache-2.0</div>
     <div>Built with Lyn → C99 → native. No LLVM harmed.</div>
   </footer>
 </div>

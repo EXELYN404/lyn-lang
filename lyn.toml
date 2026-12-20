@@ -1,7 +1,7 @@
 [package]
 name = "lyn-lang"
 version = "1.0.0"
-authors = ["EXELYN RESEARCH"]
+authors = ["Exelyn-Research"]
 license = "Apache-2.0"
 edition = "2026"
 

@@ -1,5 +1,5 @@
 /* lyn_runtime.h — Lyn language runtime (ARC + std library surface).
- * Copyright 2026 EXELYN RESEARCH. Apache-2.0.
+ * Copyright 2026 Exelyn-Research. Apache-2.0.
  *
  * Every heap value begins with a LynRef header so reference counting is
  * uniform: retain/release operate on void* and dispatch through ->drop.

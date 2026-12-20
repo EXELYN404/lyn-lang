@@ -4,7 +4,7 @@
 
 # Lyn Language Specification — v1.0
 
-**EXELYN RESEARCH** · file extension `.lyn` · CLI binary `lyn`
+**Exelyn-Research** · file extension `.lyn` · CLI binary `lyn`
 
 Lyn is a statically typed, contract-verified, compiled language engineered for
 **autonomous AI agents**. It compiles `.lyn` source to native standalone binaries

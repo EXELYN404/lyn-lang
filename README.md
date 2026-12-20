@@ -38,6 +38,14 @@ The compiler is a single C11 executable. There is no LLVM dependency, no package
 
 ### Install
 
+On Linux x86_64, install with one command:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/EXELYN404/lyn-lang/main/install.sh | sh
+```
+
+The script detects whether it is running from a checkout, an extracted release tarball, or a pipe. With no local files it downloads the latest release, installs `lyn` plus `runtime/`, `std/`, and `SPEC.md`, then runs `lyn doctor`. On macOS and non-x86_64 hosts it builds from source with the system C compiler.
+
 From a checkout:
 
 ```sh
@@ -47,19 +55,14 @@ cd lyn-lang
 lyn doctor
 ```
 
-From the release tarball:
+Pin a release or choose a prefix:
 
 ```sh
-curl -L -o lyn.tar.gz \
-  https://github.com/EXELYN404/lyn-lang/releases/download/v1.0.0/lyn-linux-x86_64.tar.gz
-tar -xzf lyn.tar.gz
-cd lyn-linux-x86_64
-./install.sh
+curl -fsSL https://raw.githubusercontent.com/EXELYN404/lyn-lang/main/install.sh | LYN_VERSION=v1.0.0 sh
+curl -fsSL https://raw.githubusercontent.com/EXELYN404/lyn-lang/main/install.sh | LYN_PREFIX="$HOME/.local" sh
 ```
 
-`install.sh` installs the compiler to `/usr/local/bin/lyn` when run as root, or `~/.local/bin/lyn` otherwise. It places `runtime/`, `std/`, and `SPEC.md` under the matching `share/lyn` prefix. Override with `LYN_PREFIX=/opt/lyn ./install.sh`.
-
-The only host dependency is a C11 compiler: `cc`, `gcc`, or `clang`.
+`install.sh` installs the compiler to `/usr/local/bin/lyn` when run as root, or `~/.local/bin/lyn` otherwise. It places `runtime/`, `std/`, and `SPEC.md` under the matching `share/lyn` prefix. The only host dependency for compiling Lyn programs is a C11 compiler: `cc`, `gcc`, or `clang`.
 
 ### Create a project
 
@@ -399,8 +402,8 @@ The language specification is in [SPEC.md](SPEC.md). The compiler is C11; the ge
 
 ## License
 
-Apache-2.0 © 2026 **EXELYN RESEARCH**
+Apache-2.0 © 2026 **Exelyn-Research**
 
-Lyn is developed by EXELYN RESEARCH. The compiler, runtime, standard library reference, and examples are released under the Apache License 2.0. See [LICENSE](LICENSE).
+Lyn is developed by Exelyn-Research. The compiler, runtime, standard library reference, and examples are released under the Apache License 2.0. See [LICENSE](LICENSE).
 
 `#SystemsProgramming` `#CompilerDesign` `#DesignByContract` `#FormalVerification` `#AIAgents` `#OpenSource` `#ExelynResearch`

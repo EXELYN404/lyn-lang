@@ -697,7 +697,7 @@ static int cmd_init(const char *dir) {
     }
     snprintf(path, sizeof path, "%s/lyn.toml", dir);
     const char *toml = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
-                       "authors = [\"EXELYN RESEARCH\"]\nlicense = \"Apache-2.0\"\n\n"
+                       "authors = [\"Exelyn-Research\"]\nlicense = \"Apache-2.0\"\n\n"
                        "[build]\nopt = \"O2\"\ncc = \"cc\"\n";
     write_file(path, toml, strlen(toml));
     char src[1024];
