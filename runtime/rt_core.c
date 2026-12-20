@@ -37,6 +37,9 @@ void lyn_release_(void *p) {
 }
 
 /* ------------------------------------------------------------- panic ---- */
+static LynTestFailHook g_test_fail_hook = NULL;
+void lyn_test_set_failure_hook(LynTestFailHook hook) { g_test_fail_hook = hook; }
+
 static const char *g_argv0 = "lyn";
 static int g_argc = 0;
 static char **g_argv = NULL;
@@ -67,6 +70,10 @@ static void json_escape_to(FILE *f, const char *s) {
 
 void lyn_panic(const char *kind, const char *msg, const char *file, int line) {
     fflush(stdout);
+    if (g_test_fail_hook) {
+        g_test_fail_hook(kind, msg, file, line);
+        abort();
+    }
     if (ai_json_enabled()) {
         fputs("{\"error\":\"panic\",\"kind\":\"", stderr);
         json_escape_to(stderr, kind);
@@ -86,6 +93,12 @@ void lyn_panic(const char *kind, const char *msg, const char *file, int line) {
 void lyn_contract_fail(const char *fn, const char *clause, const char *text,
                        const char *file, int line) {
     fflush(stdout);
+    if (g_test_fail_hook) {
+        char msg[512];
+        snprintf(msg, sizeof msg, "%s `%s` in fn %s", clause, text, fn);
+        g_test_fail_hook("contract_violation", msg, file, line);
+        abort();
+    }
     if (ai_json_enabled()) {
         fputs("{\"error\":\"contract_violation\",\"function\":\"", stderr);
         json_escape_to(stderr, fn);

@@ -1,0 +1,11 @@
+// mode: run
+// exit: 0
+// out: 42
+import std.io
+import alpha
+import beta
+
+fn main() -> int {
+    io.println(alpha_value() * beta_value())
+    return 0
+}

@@ -1,0 +1,18 @@
+import std.io
+
+fn main() -> int
+{
+    let base: int = 10
+    let add = |x: int| {
+        return x + base
+    }
+    let mul = |x: int| {
+        x * 2
+    }
+    let t = spawn(|| {
+        return 2
+    })
+    io.println(add(3) + mul(1) + await(t))
+    return 0
+}
+

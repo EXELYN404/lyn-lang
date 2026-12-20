@@ -5,6 +5,8 @@ static void fmt_expr_prec(Arena *a, Buf *out, Expr *e, int prec);
 static void fmt_stmt(Arena *a, Buf *out, Stmt *s, int indent);
 static void fmt_type(Arena *a, Buf *out, Type *t);
 
+static int fmt_indent_ctx;
+
 static void indent_to(Buf *out, int n) {
     for (int i = 0; i < n; i++) buf_puts(out, "    ");
 }
@@ -179,7 +181,16 @@ static void fmt_expr_prec(Arena *a, Buf *out, Expr *e, int prec) {
                 fmt_type(a, out, e->lparams[i].ty);
             }
             buf_puts(out, "| ");
-            fmt_expr_prec(a, out, e->rhs, 0);
+            if (e->lbody) {
+                int lambda_indent = fmt_indent_ctx;
+                buf_puts(out, "{\n");
+                for (int i = 0; i < e->lbody->nstmts; i++)
+                    fmt_stmt(a, out, e->lbody->stmts[i], lambda_indent + 1);
+                indent_to(out, lambda_indent);
+                buf_puts(out, "}");
+            } else {
+                fmt_expr_prec(a, out, e->rhs, 0);
+            }
             break;
         case EX_IF:
             buf_puts(out, "if ");
@@ -203,6 +214,7 @@ static void fmt_expr_prec(Arena *a, Buf *out, Expr *e, int prec) {
 void fmt_expr(Arena *a, Buf *out, Expr *e) { fmt_expr_prec(a, out, e, 0); }
 
 static void fmt_stmt(Arena *a, Buf *out, Stmt *s, int ind) {
+    fmt_indent_ctx = ind;
     if (!s) return;
     switch (s->kind) {
         case ST_LET:
@@ -210,7 +222,7 @@ static void fmt_stmt(Arena *a, Buf *out, Stmt *s, int ind) {
             buf_puts(out, "let ");
             if (s->mut) buf_puts(out, "mut ");
             buf_puts(out, s->name);
-            if (s->ty) {
+            if (s->ty && s->ty_explicit) {
                 buf_puts(out, ": ");
                 fmt_type(a, out, s->ty);
             }
@@ -410,6 +422,14 @@ void fmt_program(Arena *a, Program *p, Buf *out) {
         if (f->body)
             for (int k = 0; k < f->body->nstmts; k++)
                 fmt_stmt(a, out, f->body->stmts[k], 1);
+        buf_puts(out, "}\n\n");
+    }
+    for (int i = 0; i < p->ntests; i++) {
+        TestDecl *t = p->tests[i];
+        buf_printf(out, "test \"%s\" {\n", t->name ? t->name : "");
+        if (t->body)
+            for (int k = 0; k < t->body->nstmts; k++)
+                fmt_stmt(a, out, t->body->stmts[k], 1);
         buf_puts(out, "}\n\n");
     }
 }

@@ -37,7 +37,9 @@ int type_eq(Type *a, Type *b) {
         case TY_LIST:
         case TY_OPTION:
         case TY_RESULT:
-        case TY_CHANNEL: return type_eq(a->a, b->a);
+        case TY_CHANNEL:
+        case TY_TASK:
+        case TY_MUTEX: return !a->a || !b->a || type_eq(a->a, b->a);
         case TY_MAP: return type_eq(a->a, b->a) && type_eq(a->b, b->b);
         case TY_STRUCT:
             if (a->st && b->st) return a->st == b->st;
@@ -61,7 +63,11 @@ int type_is_ref(Type *t) {
         case TY_HTTPREQ:
         case TY_HTTPRESP:
         case TY_CHANNEL:
-        case TY_TASK: return 1;
+        case TY_TASK:
+        case TY_MUTEX:
+        case TY_PROCESS:
+        case TY_REGEX:
+        case TY_WEBSOCKET: return 1;
         default: return 0;
     }
 }
@@ -101,6 +107,10 @@ const char *type_name(Type *t) {
         case TY_CHANNEL: return "Channel";
         case TY_TASK: return "Task";
         case TY_FN: return "Fn";
+        case TY_MUTEX: return "Mutex";
+        case TY_PROCESS: return "ProcessOutput";
+        case TY_REGEX: return "Regex";
+        case TY_WEBSOCKET: return "WebSocket";
         case TY_ANY: return "any";
         default: return t->name ? t->name : "?";
     }
@@ -117,6 +127,12 @@ static const char *type_repr(Ck *c, Type *t) {
                                 type_repr(c, t->b));
         case TY_CHANNEL:
             return arena_printf(c->a, "Channel<%s>", type_repr(c, t->a));
+        case TY_TASK:
+            return t->a ? arena_printf(c->a, "Task<%s>", type_repr(c, t->a))
+                        : "Task";
+        case TY_MUTEX:
+            return t->a ? arena_printf(c->a, "Mutex<%s>", type_repr(c, t->a))
+                        : "Mutex";
         default: return type_name(t);
     }
 }
@@ -215,7 +231,11 @@ static Type *chk_type(Ck *c, Type *t, int line, int col) {
         case TY_OPTION:
         case TY_RESULT:
         case TY_CHANNEL:
+        case TY_MUTEX:
             t->a = chk_type(c, t->a, line, col);
+            return t;
+        case TY_TASK:
+            if (t->a) t->a = chk_type(c, t->a, line, col);
             return t;
         case TY_MAP:
             t->a = chk_type(c, t->a, line, col);
@@ -277,8 +297,17 @@ static const BSpec BUILTINS[] = {
     {"http.sse", 1},          {"http.serve", 2},        {"http.header", 3},
     {"http.cors", 2},         {"http.rate_limit", 4},   {"server.rate_limit", 4},
     {"http.get", 2},          {"http.post", 3},         {"http.stream_post", 4},
-    {"http.set_timeout", 1},  {"chan", 1},              {"spawn", 1},
-    {"await", 1},
+    {"http.set_timeout", 1},  {"http.set_retry", 2},    {"chan", 1},
+    {"spawn", 1},             {"await", 1},             {"assert", 1},
+    {"assert_eq", 2},         {"time.now_ns", 0},       {"time.unix_sec", 0},
+    {"time.unix_ms", 0},      {"time.iso8601", 1},      {"time.iso8601_now", 0},
+    {"time.sleep_ms", 1},     {"sync.mutex", 1},        {"process.run", 2},
+    {"process.run_timeout", 3}, {"process.cwd", 0},     {"process.set_cwd", 1},
+    {"process.env", 1},       {"process.set_env", 2},   {"regex.compile", 1},
+    {"regex.is_match", 2},    {"regex.find", 2},        {"regex.find_all", 2},
+    {"regex.replace_all", 3}, {"log.debug", 1},         {"log.info", 1},
+    {"log.warn", 1},          {"log.error", 1},         {"log.set_json", 1},
+    {"log.set_level", 1},     {"ws.send", 2},           {"ws.close", 1},
     {"ai.tool", 3},           {"ai.call", 2},
     {"ai.result", 3},         {"ai.validate_args", 2},  {"ai.extract_json", 1},
     {"ai.repair", 1},         {"len", 1},               {"filter", 2},
@@ -356,7 +385,27 @@ static Type *builtin_ret(Ck *c, Expr *e) {
         !strcmp(n, "crypto.uuid"))
         return strt;
     if (!strcmp(n, "crypto.constant_eq")) return boolt;
-    if (!strcmp(n, "time.now_ms")) return intt;
+    if (!strcmp(n, "time.now_ms") || !strcmp(n, "time.now_ns") ||
+        !strcmp(n, "time.unix_sec") || !strcmp(n, "time.unix_ms"))
+        return intt;
+    if (!strcmp(n, "time.iso8601") || !strcmp(n, "time.iso8601_now") ||
+        !strcmp(n, "process.cwd"))
+        return strt;
+    if (!strcmp(n, "sync.mutex")) return ty_generic(c, TY_MUTEX, arg0 ? arg0 : any);
+    if (!strcmp(n, "process.run") || !strcmp(n, "process.run_timeout"))
+        return ty_generic(c, TY_RESULT, ty_new(c->a, TY_PROCESS));
+    if (!strcmp(n, "process.set_cwd"))
+        return ty_generic(c, TY_RESULT, boolt);
+    if (!strcmp(n, "process.env")) return ty_generic(c, TY_OPTION, strt);
+    if (!strcmp(n, "process.set_env")) return boolt;
+    if (!strcmp(n, "regex.compile"))
+        return ty_generic(c, TY_RESULT, ty_new(c->a, TY_REGEX));
+    if (!strcmp(n, "regex.is_match")) return boolt;
+    if (!strcmp(n, "regex.find")) return ty_generic(c, TY_OPTION, strt);
+    if (!strcmp(n, "regex.find_all"))
+        return ty_generic(c, TY_LIST, strt);
+    if (!strcmp(n, "regex.replace_all")) return strt;
+    if (!strcmp(n, "ws.send")) return boolt;
     if (!strcmp(n, "db.open")) return ty_generic(c, TY_RESULT, db);
     if (!strcmp(n, "db.insert")) return strt;
     if (!strcmp(n, "db.get") || !strcmp(n, "db.find"))
@@ -382,7 +431,11 @@ static Type *builtin_ret(Ck *c, Expr *e) {
                                 : ty_new(c->a, TY_ANY);
         return ty_generic(c, TY_CHANNEL, elem);
     }
-    if (!strcmp(n, "spawn")) return ty_new(c->a, TY_TASK);
+    if (!strcmp(n, "spawn")) {
+        Type *t = ty_new(c->a, TY_TASK);
+        t->a = (arg0 && arg0->kind == TY_FN) ? arg0->a : any;
+        return t;
+    }
     if (!strcmp(n, "await")) return intt;
     if (!strcmp(n, "ai.tool") || !strcmp(n, "ai.call") || !strcmp(n, "ai.result"))
         return json;
@@ -826,16 +879,36 @@ static Type *chk_method(Ck *c, Expr *e) {
         Type *vt = recv->a ? recv->a : ty_new(c->a, TY_ANY);
         if (!strcmp(m, "send")) out = boolt;
         else if (!strcmp(m, "recv")) out = ty_generic(c, TY_OPTION, vt);
+        else if (!strcmp(m, "try_recv"))
+            out = ty_generic(c, TY_OPTION, vt);
         else if (!strcmp(m, "close")) out = voidt;
         else if (!strcmp(m, "len")) out = intt;
         else if (!strcmp(m, "is_empty")) out = boolt;
     } else if (recv->kind == TY_TASK) {
-        if (!strcmp(m, "join")) out = intt;
+        if (!strcmp(m, "join"))
+            out = ty_generic(c, TY_RESULT, recv->a ? recv->a : ty_new(c->a, TY_ANY));
+    } else if (recv->kind == TY_MUTEX) {
+        if (!strcmp(m, "lock")) out = recv->a ? recv->a : ty_new(c->a, TY_ANY);
+        else if (!strcmp(m, "unlock")) out = voidt;
+        else if (!strcmp(m, "with_lock")) {
+            Type *fn = e->nargs ? e->args[0]->ty : NULL;
+            out = (fn && fn->kind == TY_FN && fn->a) ? fn->a
+                                                     : (recv->a ? recv->a : voidt);
+        }
+    } else if (recv->kind == TY_REGEX) {
+        if (!strcmp(m, "is_match")) out = boolt;
+        else if (!strcmp(m, "find")) out = ty_generic(c, TY_OPTION, strt);
+        else if (!strcmp(m, "find_all")) out = ty_generic(c, TY_LIST, strt);
+        else if (!strcmp(m, "replace_all")) out = strt;
+    } else if (recv->kind == TY_WEBSOCKET) {
+        if (!strcmp(m, "send") || !strcmp(m, "send_binary")) out = boolt;
+        else if (!strcmp(m, "close")) out = voidt;
     } else if (recv->kind == TY_SERVER) {
         if (!strcmp(m, "get") || !strcmp(m, "post") || !strcmp(m, "put") ||
             !strcmp(m, "delete") || !strcmp(m, "static") ||
             !strcmp(m, "rate_limit"))
             out = voidt;
+        else if (!strcmp(m, "ws")) out = voidt;
         else if (!strcmp(m, "listen")) out = ty_generic(c, TY_RESULT, boolt);
     } else if (recv->kind == TY_INT) {
         if (!strcmp(m, "to_str")) out = strt;
@@ -854,6 +927,12 @@ static Type *chk_method(Ck *c, Expr *e) {
 
 static Type *chk_field(Ck *c, Expr *e) {
     Type *recv = chk_expr(c, e->lhs);
+    if (recv->kind == TY_PROCESS) {
+        if (!strcmp(e->field, "exit_code")) return ty_new(c->a, TY_INT);
+        if (!strcmp(e->field, "stdout") || !strcmp(e->field, "stderr") ||
+            !strcmp(e->field, "stdout_text") || !strcmp(e->field, "stderr_text"))
+            return ty_new(c->a, TY_STR);
+    }
     if (recv->kind == TY_HTTPREQ &&
         (!strcmp(e->field, "method") || !strcmp(e->field, "path") ||
          !strcmp(e->field, "body")))
@@ -1026,19 +1105,26 @@ static Type *chk_lambda(Ck *c, Expr *e) {
         e->lparams[i].ty = pt;
         scope_declare(c->a, c->scope, e->lparams[i].name, pt, 0, 1);
     }
-    chk_expr(c, e->rhs);
+    Type *body_ty = NULL;
+    if (e->lbody) {
+        body_ty = block_value_type(c, e->lbody);
+    } else {
+        chk_expr(c, e->rhs);
+        body_ty = e->rhs ? e->rhs->ty : NULL;
+    }
     CapSet cs;
     memset(&cs, 0, sizeof cs);
     cs.a = c->a;
     cs.names = (const char **)arena_alloc(c->a, sizeof(char *) * 64);
     cs.tys = (Type **)arena_alloc(c->a, sizeof(Type *) * 64);
-    collect_caps_expr(&cs, e->rhs, outer);
+    if (e->lbody) collect_caps_stmt(&cs, e->lbody, outer);
+    else collect_caps_expr(&cs, e->rhs, outer);
     e->caps = cs.names;
     e->cap_tys = cs.tys;
     e->ncaps = cs.n;
     c->scope = outer;
     Type *t = ty_new(c->a, TY_FN);
-    t->a = e->rhs ? e->rhs->ty : NULL;
+    t->a = body_ty;
     t->nparams = e->nlparams;
     if (e->nlparams) {
         t->params = (Type **)arena_alloc(c->a, sizeof(Type *) * (size_t)e->nlparams);
@@ -1268,6 +1354,8 @@ static Type *block_value_type(Ck *c, Stmt *s) {
         chk_stmt(c, s->stmts[i]);
         t = NULL;
         if (s->stmts[i]->kind == ST_EXPR) t = s->stmts[i]->expr->ty;
+        else if (s->stmts[i]->kind == ST_RETURN && s->stmts[i]->ret)
+            t = s->stmts[i]->ret->ty;
     }
     c->scope = outer;
     return t;
@@ -1370,6 +1458,9 @@ static void chk_stmt(Ck *c, Stmt *s) {
                 } else {
                     ty = init;
                 }
+            } else if (init && ty->kind == TY_FN && init->kind == TY_FN &&
+                       !ty->a) {
+                ty = init;
             } else if (init && !assignable(ty, init)) {
                 ck_err_at(c, s->line, s->col, "E3004", "type_mismatch",
                           arena_printf(c->a,
@@ -1673,6 +1764,16 @@ void check_program(Arena *a, Diags *d, Program *p) {
             f->returns_on_all_paths = 1;
         }
         verify_contracts(&c, f);
+        c.scope = NULL;
+    }
+    for (int i = 0; i < p->ntests; i++) {
+        TestDecl *t = p->tests[i];
+        c.fn = NULL;
+        c.loop_depth = 0;
+        c.scope = scope_new(a, gscope);
+        if (t->body)
+            for (int k = 0; k < t->body->nstmts; k++)
+                chk_stmt(&c, t->body->stmts[k]);
         c.scope = NULL;
     }
     c.fn = NULL;

@@ -19,6 +19,10 @@
 extern "C" {
 #endif
 
+typedef struct LynStr LynStr;
+typedef struct LynList LynList;
+typedef struct LynRegex LynRegex;
+
 /* ---------------------------------------------------------------- ARC ---- */
 typedef struct LynRef {
     int64_t rc;
@@ -40,6 +44,16 @@ void lyn_rt_shutdown(void);
 int64_t lyn_rt_argc(void);
 char *lyn_rt_argv(int64_t i);
 const char *lyn_rt_env(const char *k); /* NULL when unset */
+
+/* Test runners install a hook that longjmps back instead of exiting. */
+typedef void (*LynTestFailHook)(const char *kind, const char *msg,
+                                const char *file, int line);
+void lyn_test_set_failure_hook(LynTestFailHook hook);
+void lyn_assert(bool cond, const char *msg, const char *file, int line);
+void lyn_assert_eq_int(int64_t a, int64_t b, const char *file, int line);
+void lyn_assert_eq_float(double a, double b, const char *file, int line);
+void lyn_assert_eq_str(LynStr *a, LynStr *b, const char *file, int line);
+void lyn_assert_eq_ptr(void *a, void *b, const char *file, int line);
 
 /* exit 4 — runtime panic (bounds, div-by-zero, unwrap on err/none) */
 void lyn_panic(const char *kind, const char *msg, const char *file, int line)
@@ -107,12 +121,12 @@ static inline LynValue lyn_val_ptr(void *p) {
 }
 
 /* ------------------------------------------------------------ strings ---- */
-typedef struct LynStr {
+struct LynStr {
     LynRef ref;
     int64_t len;
     uint64_t hash;
     char data[];
-} LynStr;
+};
 
 LynStr *lyn_str_new(const char *s);
 LynStr *lyn_str_newn(const char *s, size_t n);
@@ -142,7 +156,6 @@ int64_t lyn_str_to_int(LynStr *s);
 double lyn_str_to_float(LynStr *s);
 bool lyn_str_to_bool(LynStr *s);
 struct LynList;
-typedef struct LynList LynList;
 LynStr *lyn_str_join_list(LynList *parts, LynStr *sep);
 LynList *lyn_str_split(LynStr *s, LynStr *sep);
 
@@ -337,6 +350,39 @@ void lyn_db_close(LynDb *db);
 
 /* ------------------------------------------------------------- clock ---- */
 int64_t lyn_now_ms(void);
+int64_t lyn_time_now_ns(void);
+int64_t lyn_time_unix_sec(void);
+int64_t lyn_time_unix_ms(void);
+LynStr *lyn_time_iso8601(int64_t unix_ms);
+LynStr *lyn_time_iso8601_now(void);
+void lyn_time_sleep_ms(int64_t ms);
+
+/* ------------------------------------------------------------- process --- */
+typedef struct LynProcessOutput {
+    LynRef ref;
+    int64_t exit_code;
+    LynStr *stdout_text;
+    LynStr *stderr_text;
+} LynProcessOutput;
+
+LynRes *lyn_process_run(LynStr *cmd, LynList *args);
+LynRes *lyn_process_run_timeout(LynStr *cmd, LynList *args, int64_t timeout_ms);
+LynStr *lyn_process_cwd(void);
+LynRes *lyn_process_set_cwd(LynStr *path);
+LynOpt *lyn_process_env(LynStr *name);
+bool lyn_process_set_env(LynStr *name, LynStr *value);
+
+/* --------------------------------------------------------------- regex --- */
+LynRes *lyn_regex_compile(LynStr *pattern);
+bool lyn_regex_is_match(LynRegex *re, LynStr *text);
+LynOpt *lyn_regex_find(LynRegex *re, LynStr *text);
+LynList *lyn_regex_find_all(LynRegex *re, LynStr *text);
+LynStr *lyn_regex_replace_all(LynRegex *re, LynStr *text, LynStr *repl);
+
+/* ----------------------------------------------------------------- log --- */
+void lyn_log_write(const char *level, LynStr *msg);
+void lyn_log_set_json(bool on);
+void lyn_log_set_level(LynStr *level);
 
 /* ------------------------------------------------- higher-order calls --- */
 typedef LynValue (*LynFn1)(void *env, LynValue);
@@ -358,14 +404,23 @@ static inline void lyn_fn_release(LynFn f) {
 /* -------------------------------------------------------- concurrency ---- */
 typedef struct LynChannel LynChannel;
 typedef struct LynTask LynTask;
+typedef struct LynMutex LynMutex;
+typedef struct LynWebSocket LynWebSocket;
 
 LynChannel *lyn_chan_new(int64_t capacity, int tag);
 bool lyn_chan_send(LynChannel *c, LynValue v);
 LynOpt *lyn_chan_recv(LynChannel *c);
+LynOpt *lyn_chan_try_recv(LynChannel *c);
 void lyn_chan_close(LynChannel *c);
 int64_t lyn_chan_len(LynChannel *c);
 LynTask *lyn_task_spawn(LynFn f);
 int64_t lyn_task_await(LynTask *t);
+LynRes *lyn_task_join(LynTask *t);
+
+LynMutex *lyn_mutex_new(LynValue init, int tag);
+LynValue lyn_mutex_lock(LynMutex *m);
+void lyn_mutex_unlock(LynMutex *m);
+LynValue lyn_mutex_with_lock(LynMutex *m, LynFn f);
 
 /* -------------------------------------------------------------- http ---- */
 typedef struct LynHttpServer LynHttpServer;
@@ -393,6 +448,7 @@ LynRes *lyn_http_client_post(LynStr *url, LynStr *body, LynMap *headers);
 LynRes *lyn_http_client_stream_post(LynStr *url, LynStr *body, LynMap *headers,
                                     LynFn on_chunk);
 void lyn_http_set_timeout(int64_t ms);
+void lyn_http_set_retry(int64_t max_retries, int64_t backoff_ms);
 LynHttpResponse *lyn_http_client_response(int64_t status, const char *body,
                                           size_t len);
 int64_t lyn_http_status(LynHttpResponse *r);
@@ -461,6 +517,9 @@ int64_t lyn_db_count_s(LynDb *db, LynStr *table);
 void lyn_panic_str(LynStr *msg);
 LynRes *lyn_http_serve_res(LynHttpServer *s, int64_t port);
 LynRes *lyn_http_listen_res(LynHttpServer *s);
+void lyn_http_ws_route(LynHttpServer *s, const char *path, LynFn handler);
+bool lyn_ws_send(LynWebSocket *ws, LynStr *text, int text_frame);
+void lyn_ws_close(LynWebSocket *ws, int code, const char *reason);
 
 /* ---------------------------------------------------------------- ai ---- */
 LynJson *lyn_ai_tool(LynStr *name, LynStr *desc, LynJson *params);

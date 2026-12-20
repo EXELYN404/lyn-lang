@@ -141,6 +141,7 @@ static char *gen_str_parts_expr(G *g, const char *s) {
 
 static const char *fn_cname(const FnDecl *f);
 static const char *st_cname(const StructDecl *s);
+static Expr *block_last_expr(Stmt *s);
 static const char *const_cname(const ConstDecl *c);
 
 static const char *ctype(G *g, Type *t) {
@@ -162,6 +163,10 @@ static const char *ctype(G *g, Type *t) {
         case TY_HTTPRESP: return "LynHttpResponse *";
         case TY_CHANNEL: return "LynChannel *";
         case TY_TASK: return "LynTask *";
+        case TY_MUTEX: return "LynMutex *";
+        case TY_PROCESS: return "LynProcessOutput *";
+        case TY_REGEX: return "LynRegex *";
+        case TY_WEBSOCKET: return "LynWebSocket *";
         case TY_FN: return "LynFn";
         case TY_STRUCT:
             return arena_printf(g->a, "Lyn_%s *",
@@ -637,8 +642,39 @@ static char *gen_lambda(G *g, Expr *e) {
         gscope_declare(g, cn, pt, 0);
         estmt(g, "(void)%s;", cn);
     }
-    char *ce = gen_owned(g, e->rhs);
-    estmt(g, "return %s;", box_call(g, e->rhs->ty, ce));
+    if (e->lbody) {
+        int explicit_return = 0;
+        for (int i = 0; i < e->lbody->nstmts; i++) {
+            Stmt *st = e->lbody->stmts[i];
+            if (i + 1 == e->lbody->nstmts && st->kind == ST_EXPR)
+                continue; /* emitted as the lambda result below */
+            if (st->kind == ST_RETURN && st->ret) {
+                char *ce = gen_owned(g, st->ret);
+                estmt(g, "LynValue __lyn_lr = %s;", box_call(g, st->ret->ty, ce));
+                gen_cleanup(g, g->scope, NULL);
+                estmt(g, "return __lyn_lr;");
+                explicit_return = 1;
+                break;
+            } else {
+                gen_stmt(g, st);
+            }
+        }
+        if (!explicit_return) {
+            Expr *last = block_last_expr(e->lbody);
+            if (last) {
+                char *ce = gen_owned(g, last);
+                estmt(g, "LynValue __lyn_lr = %s;", box_call(g, last->ty, ce));
+                gen_cleanup(g, g->scope, NULL);
+                estmt(g, "return __lyn_lr;");
+            } else {
+                gen_cleanup(g, g->scope, NULL);
+                estmt(g, "return lyn_val_void();");
+            }
+        }
+    } else {
+        char *ce = gen_owned(g, e->rhs);
+        estmt(g, "return %s;", box_call(g, e->rhs->ty, ce));
+    }
     gscope_pop(g);
     buf_puts(g->cur, "}\n\n");
     buf_puts(&g->lambdas, body.data);
@@ -815,6 +851,12 @@ static char *gen_expr(G *g, Expr *e) {
             char *base = gen_expr(g, e->lhs);
             if (e->lhs->ty && e->lhs->ty->kind == TY_HTTPREQ)
                 return arena_printf(g->a, "lyn_req_%s(%s)", e->field, base);
+            if (e->lhs->ty && e->lhs->ty->kind == TY_PROCESS) {
+                const char *fld = !strcmp(e->field, "stdout") ? "stdout_text"
+                                 : !strcmp(e->field, "stderr") ? "stderr_text"
+                                 : e->field;
+                return arena_printf(g->a, "%s->%s", base, fld);
+            }
             return arena_printf(g->a, "%s->%s", base, e->field);
         }
         case EX_INDEX: {
@@ -931,7 +973,8 @@ static char *gen_method(G *g, Expr *e) {
     }
     int route_method = recv && recv->kind == TY_SERVER &&
                        (!strcmp(m, "get") || !strcmp(m, "post") ||
-                        !strcmp(m, "put") || !strcmp(m, "delete"));
+                        !strcmp(m, "put") || !strcmp(m, "delete") ||
+                        !strcmp(m, "ws"));
     char *a0 = e->nargs > 0 ? gen_expr(g, e->args[0]) : NULL;
     char *a1 = e->nargs > 1 &&
                        !(route_method && e->args[1]->kind == EX_LAMBDA)
@@ -1148,6 +1191,8 @@ static char *gen_method(G *g, Expr *e) {
             RET("true");
         }
         if (!strcmp(m, "recv")) RET(arena_printf(g->a, "lyn_chan_recv(%s)", rc));
+        if (!strcmp(m, "try_recv"))
+            RET(arena_printf(g->a, "lyn_chan_try_recv(%s)", rc));
         if (!strcmp(m, "close")) {
             estmt(g, "lyn_chan_close(%s);", rc);
             RET("((void)0)");
@@ -1158,7 +1203,41 @@ static char *gen_method(G *g, Expr *e) {
     }
     if (recv && recv->kind == TY_TASK) {
         if (!strcmp(m, "join"))
-            RET(arena_printf(g->a, "lyn_task_await(%s)", rc));
+            RET(arena_printf(g->a, "lyn_task_join(%s)", rc));
+    }
+    if (recv && recv->kind == TY_MUTEX) {
+        if (!strcmp(m, "lock"))
+            RET(unbox(g, rt, arena_printf(g->a, "lyn_mutex_lock(%s)", rc)));
+        if (!strcmp(m, "unlock")) {
+            estmt(g, "lyn_mutex_unlock(%s);", rc);
+            RET("((void)0)");
+        }
+        if (!strcmp(m, "with_lock")) {
+            char *t = tmpname(g, "ml");
+            estmt(g, "LynValue %s = lyn_mutex_with_lock(%s, %s);", t, rc, a0);
+            release_lambda_arg(g, e->args[0]);
+            RET(unbox(g, rt, t));
+        }
+    }
+    if (recv && recv->kind == TY_REGEX) {
+        if (!strcmp(m, "is_match"))
+            RET(arena_printf(g->a, "lyn_regex_is_match(%s, %s)", rc, a0));
+        if (!strcmp(m, "find"))
+            RET(arena_printf(g->a, "lyn_regex_find(%s, %s)", rc, a0));
+        if (!strcmp(m, "find_all"))
+            RET(arena_printf(g->a, "lyn_regex_find_all(%s, %s)", rc, a0));
+        if (!strcmp(m, "replace_all"))
+            RET(arena_printf(g->a, "lyn_regex_replace_all(%s, %s, %s)", rc, a0, a1));
+    }
+    if (recv && recv->kind == TY_WEBSOCKET) {
+        if (!strcmp(m, "send"))
+            RET(arena_printf(g->a, "lyn_ws_send(%s, %s, 1)", rc, a0));
+        if (!strcmp(m, "send_binary"))
+            RET(arena_printf(g->a, "lyn_ws_send(%s, %s, 0)", rc, a0));
+        if (!strcmp(m, "close")) {
+            estmt(g, "lyn_ws_close(%s, 1000, \"normal\");", rc);
+            RET("((void)0)");
+        }
     }
     if (recv && recv->kind == TY_SERVER) {
         if (!strcmp(m, "get") || !strcmp(m, "post") || !strcmp(m, "put") ||
@@ -1188,6 +1267,13 @@ static char *gen_method(G *g, Expr *e) {
         if (!strcmp(m, "rate_limit")) {
             estmt(g, "lyn_http_rate_limit(%s, (%s)->data, %s, %s);", rc, a0,
                   a1 ? a1 : "0", a2 ? a2 : "0");
+            RET("((void)0)");
+        }
+        if (!strcmp(m, "ws")) {
+            Expr *h = e->args[1];
+            char *lf = gen_expr(g, h);
+            estmt(g, "lyn_http_ws_route(%s, (%s)->data, %s);", rc, a0, lf);
+            release_lambda_arg(g, h);
             RET("((void)0)");
         }
         if (!strcmp(m, "listen"))
@@ -1514,6 +1600,117 @@ static char *gen_builtin_inner(G *g, Expr *e) {
         return arena_printf(g->a, "lyn_http_server_new(%s, %s)", x, y);
     }
     if (!strcmp(n, "time.now_ms")) return "lyn_now_ms()";
+    if (!strcmp(n, "time.now_ns")) return "lyn_time_now_ns()";
+    if (!strcmp(n, "time.unix_sec")) return "lyn_time_unix_sec()";
+    if (!strcmp(n, "time.unix_ms")) return "lyn_time_unix_ms()";
+    if (!strcmp(n, "time.iso8601")) {
+        char *x = gen_expr(g, a[0]);
+        return arena_printf(g->a, "lyn_time_iso8601(%s)", x);
+    }
+    if (!strcmp(n, "time.iso8601_now")) return "lyn_time_iso8601_now()";
+    if (!strcmp(n, "time.sleep_ms")) {
+        char *x = gen_expr(g, a[0]);
+        estmt(g, "lyn_time_sleep_ms(%s);", x);
+        return "((void)0)";
+    }
+    if (!strcmp(n, "sync.mutex")) {
+        char *x = gen_expr(g, a[0]);
+        int tag = a[0]->ty ? type_tag(a[0]->ty) : 4;
+        return arena_printf(g->a, "lyn_mutex_new(%s, %d)", box_call(g, a[0]->ty, x), tag);
+    }
+    if (!strcmp(n, "process.run") || !strcmp(n, "process.run_timeout")) {
+        char *x = gen_expr(g, a[0]);
+        char *y = gen_expr(g, a[1]);
+        if (!strcmp(n, "process.run"))
+            return arena_printf(g->a, "lyn_process_run(%s, %s)", x, y);
+        char *z = gen_expr(g, a[2]);
+        return arena_printf(g->a, "lyn_process_run_timeout(%s, %s, %s)", x, y, z);
+    }
+    if (!strcmp(n, "process.cwd")) return "lyn_process_cwd()";
+    if (!strcmp(n, "process.set_cwd")) {
+        char *x = gen_expr(g, a[0]);
+        return arena_printf(g->a, "lyn_process_set_cwd(%s)", x);
+    }
+    if (!strcmp(n, "process.env")) {
+        char *x = gen_expr(g, a[0]);
+        return arena_printf(g->a, "lyn_process_env(%s)", x);
+    }
+    if (!strcmp(n, "process.set_env")) {
+        char *x = gen_expr(g, a[0]);
+        char *y = gen_expr(g, a[1]);
+        return arena_printf(g->a, "lyn_process_set_env(%s, %s)", x, y);
+    }
+    if (!strcmp(n, "regex.compile")) {
+        char *x = gen_expr(g, a[0]);
+        return arena_printf(g->a, "lyn_regex_compile(%s)", x);
+    }
+    if (!strcmp(n, "regex.is_match") || !strcmp(n, "regex.find") ||
+        !strcmp(n, "regex.find_all") || !strcmp(n, "regex.replace_all")) {
+        char *x = gen_expr(g, a[0]);
+        char *y = gen_expr(g, a[1]);
+        if (!strcmp(n, "regex.is_match"))
+            return arena_printf(g->a, "lyn_regex_is_match(%s, %s)", x, y);
+        if (!strcmp(n, "regex.find"))
+            return arena_printf(g->a, "lyn_regex_find(%s, %s)", x, y);
+        if (!strcmp(n, "regex.find_all"))
+            return arena_printf(g->a, "lyn_regex_find_all(%s, %s)", x, y);
+        char *z = gen_expr(g, a[2]);
+        return arena_printf(g->a, "lyn_regex_replace_all(%s, %s, %s)", x, y, z);
+    }
+    if (!strcmp(n, "log.debug") || !strcmp(n, "log.info") ||
+        !strcmp(n, "log.warn") || !strcmp(n, "log.error")) {
+        char *x = gen_expr(g, a[0]);
+        const char *lvl = !strcmp(n, "log.debug") ? "debug"
+                          : !strcmp(n, "log.info") ? "info"
+                          : !strcmp(n, "log.warn") ? "warn" : "error";
+        estmt(g, "lyn_log_write(\"%s\", %s);", lvl, x);
+        return "((void)0)";
+    }
+    if (!strcmp(n, "log.set_json")) {
+        char *x = gen_expr(g, a[0]);
+        estmt(g, "lyn_log_set_json(%s);", x);
+        return "((void)0)";
+    }
+    if (!strcmp(n, "log.set_level")) {
+        char *x = gen_expr(g, a[0]);
+        estmt(g, "lyn_log_set_level(%s);", x);
+        return "((void)0)";
+    }
+    if (!strcmp(n, "assert")) {
+        char *x = gen_expr(g, a[0]);
+        estmt(g, "lyn_assert(%s, \"assert\", __FILE__, __LINE__);", x);
+        return "((void)0)";
+    }
+    if (!strcmp(n, "assert_eq")) {
+        char *x = gen_expr(g, a[0]);
+        char *y = gen_expr(g, a[1]);
+        Type *t = a[0]->ty;
+        if (t && t->kind == TY_STR)
+            estmt(g, "lyn_assert_eq_str(%s, %s, __FILE__, __LINE__);", x, y);
+        else if (t && t->kind == TY_FLOAT)
+            estmt(g, "lyn_assert_eq_float(%s, %s, __FILE__, __LINE__);", x, y);
+        else if (t && (t->kind == TY_INT || t->kind == TY_BOOL))
+            estmt(g, "lyn_assert_eq_int((int64_t)(%s), (int64_t)(%s), __FILE__, __LINE__);", x, y);
+        else
+            estmt(g, "lyn_assert_eq_ptr((void *)(%s), (void *)(%s), __FILE__, __LINE__);", x, y);
+        return "((void)0)";
+    }
+    if (!strcmp(n, "ws.send")) {
+        char *x = gen_expr(g, a[0]);
+        char *y = gen_expr(g, a[1]);
+        return arena_printf(g->a, "lyn_ws_send(%s, %s, 1)", x, y);
+    }
+    if (!strcmp(n, "ws.close")) {
+        char *x = gen_expr(g, a[0]);
+        estmt(g, "lyn_ws_close(%s, 1000, \"normal\");", x);
+        return "((void)0)";
+    }
+    if (!strcmp(n, "http.set_retry")) {
+        char *x = gen_expr(g, a[0]);
+        char *y = gen_expr(g, a[1]);
+        estmt(g, "lyn_http_set_retry(%s, %s);", x, y);
+        return "((void)0)";
+    }
     if (!strcmp(n, "http.server")) return "lyn_http_server()";
     if (!strcmp(n, "http.route")) {
         char *x = gen_expr(g, a[0]);
@@ -2362,7 +2559,169 @@ static void gen_fn(G *g, FnDecl *f) {
     g->fn = NULL;
 }
 
-char *gen_program(Arena *a, Program *p, Diags *d) {
+static void gen_test_fn(G *g, TestDecl *t, int idx) {
+    Buf body;
+    buf_init(&body);
+    Buf *saved = g->cur;
+    GScope *saved_scope = g->scope;
+    int saved_indent = g->indent;
+    g->cur = &body;
+    g->scope = NULL;
+    g->indent = 1;
+    gscope_push(g);
+    g->fn = NULL;
+    if (t->body)
+        for (int i = 0; i < t->body->nstmts; i++) gen_stmt(g, t->body->stmts[i]);
+    gen_cleanup(g, g->scope, NULL);
+    gscope_pop(g);
+    g->cur = saved;
+    g->scope = saved_scope;
+    g->indent = saved_indent;
+    buf_printf(&g->bodies, "static void lyn_test_%d(void) {\n", idx);
+    buf_puts(&g->bodies, body.data ? body.data : "");
+    buf_puts(&g->bodies, "}\n\n");
+    buf_free(&body);
+}
+
+static void fuzz_bounds(Expr *e, const char *param, int64_t *lo, int64_t *hi) {
+    if (!e) return;
+    if (e->kind == EX_BINARY && e->lhs && e->rhs && e->lhs->kind == EX_IDENT &&
+        e->lhs->name && strcmp(e->lhs->name, param) == 0 &&
+        e->rhs->kind == EX_INT && e->op) {
+        int64_t v = e->rhs->ival;
+        if (!strcmp(e->op, ">=")) { if (v > *lo) *lo = v; }
+        else if (!strcmp(e->op, ">")) { if (v + 1 > *lo) *lo = v + 1; }
+        else if (!strcmp(e->op, "<=")) { if (v < *hi) *hi = v; }
+        else if (!strcmp(e->op, "<")) { if (v - 1 < *hi) *hi = v - 1; }
+        else if (!strcmp(e->op, "==")) { *lo = v; *hi = v; }
+    }
+    if (e->kind == EX_BINARY && e->op &&
+        (!strcmp(e->op, "&&") || !strcmp(e->op, "||"))) {
+        fuzz_bounds(e->lhs, param, lo, hi);
+        fuzz_bounds(e->rhs, param, lo, hi);
+    }
+}
+
+static int fuzz_param_index(FnDecl *f, const char *name) {
+    for (int i = 0; i < f->nparams; i++)
+        if (f->params[i].name && !strcmp(f->params[i].name, name)) return i;
+    return -1;
+}
+
+static void fuzz_relation(Expr *e, const char *param, FnDecl *f,
+                          int *lo_idx, int *hi_idx, int *lo_adj, int *hi_adj) {
+    if (!e || e->kind != EX_BINARY || !e->op || !e->lhs || !e->rhs) return;
+    if (!strcmp(e->op, "&&") || !strcmp(e->op, "||")) {
+        fuzz_relation(e->lhs, param, f, lo_idx, hi_idx, lo_adj, hi_adj);
+        fuzz_relation(e->rhs, param, f, lo_idx, hi_idx, lo_adj, hi_adj);
+        return;
+    }
+    if (e->lhs->kind != EX_IDENT || !e->lhs->name ||
+        e->rhs->kind != EX_IDENT || !e->rhs->name)
+        return;
+    int lhs_is = !strcmp(e->lhs->name, param);
+    int rhs_is = !strcmp(e->rhs->name, param);
+    if (lhs_is == rhs_is) return;
+    int other = lhs_is ? fuzz_param_index(f, e->rhs->name)
+                       : fuzz_param_index(f, e->lhs->name);
+    if (other < 0) return;
+    const char *op = e->op;
+    if (!lhs_is) {
+        if (!strcmp(op, ">=")) op = "<=";
+        else if (!strcmp(op, ">")) op = "<";
+        else if (!strcmp(op, "<=")) op = ">=";
+        else if (!strcmp(op, "<")) op = ">";
+    }
+    if (!strcmp(op, ">=")) { *lo_idx = other; *lo_adj = 0; }
+    else if (!strcmp(op, ">")) { *lo_idx = other; *lo_adj = 1; }
+    else if (!strcmp(op, "<=")) { *hi_idx = other; *hi_adj = 0; }
+    else if (!strcmp(op, "<")) { *hi_idx = other; *hi_adj = -1; }
+}
+
+static int fuzz_param_ok(Type *t) {
+    return t && (t->kind == TY_INT || t->kind == TY_FLOAT || t->kind == TY_BOOL ||
+                 t->kind == TY_STR);
+}
+
+static void gen_fuzz_all(G *g, int iterations) {
+    if (iterations <= 0) return;
+    buf_puts(&g->bodies, "static int64_t lyn_fuzz_between(int64_t lo, int64_t hi) {\n"
+                         "  if (hi < lo) { int64_t t = lo; lo = hi; hi = t; }\n"
+                         "  if (hi - lo > 2000000) hi = lo + 2000000;\n"
+                         "  return lo + (int64_t)(rand() % (int)(hi - lo + 1));\n}\n");
+    buf_puts(&g->bodies, "static int lyn_fuzz_all(int iterations) {\n");
+    buf_puts(&g->bodies, "  srand((unsigned)lyn_time_unix_ms());\n");
+    buf_puts(&g->bodies, "  int failures = 0;\n");
+    for (int i = 0; i < g->p->nfns; i++) {
+        FnDecl *f = g->p->fns[i];
+        if (f->is_extern || !strcmp(f->name, "main")) continue;
+        int ok = 1;
+        for (int k = 0; k < f->nparams; k++)
+            if (!fuzz_param_ok(f->params[k].ty)) ok = 0;
+        if (!ok) continue;
+        buf_printf(&g->bodies, "  {\n    int __failed = 0;\n"
+                               "    for (int __i = 0; __i < iterations; __i++) {\n");
+        for (int k = 0; k < f->nparams; k++) {
+            Type *pt = f->params[k].ty;
+            int64_t lo = -1000, hi = 1000;
+            int lo_idx = -1, hi_idx = -1, lo_adj = 0, hi_adj = 0;
+            for (int r = 0; r < f->nreqs; r++) {
+                fuzz_bounds(f->reqs[r], f->params[k].name, &lo, &hi);
+                fuzz_relation(f->reqs[r], f->params[k].name, f, &lo_idx, &hi_idx,
+                              &lo_adj, &hi_adj);
+                if (lo_idx >= k) lo_idx = -1;
+                if (hi_idx >= k) hi_idx = -1;
+            }
+            if (lo > hi) { lo = -1000; hi = 1000; }
+            if (hi - lo > 2000000) hi = lo + 2000000;
+            char lo_expr[64], hi_expr[64];
+            if (lo_idx >= 0)
+                snprintf(lo_expr, sizeof lo_expr, "__a%d + %d", lo_idx, lo_adj);
+            else
+                snprintf(lo_expr, sizeof lo_expr, "%lldLL", (long long)lo);
+            if (hi_idx >= 0)
+                snprintf(hi_expr, sizeof hi_expr, "__a%d + %d", hi_idx, hi_adj);
+            else
+                snprintf(hi_expr, sizeof hi_expr, "%lldLL", (long long)hi);
+            if (pt->kind == TY_STR) {
+                buf_printf(&g->bodies, "      LynStr *__a%d = lyn_str_new(\"fuzz\");\n", k);
+            } else if (pt->kind == TY_BOOL) {
+                buf_printf(&g->bodies, "      bool __a%d = (rand() & 1) != 0;\n", k);
+            } else if (pt->kind == TY_FLOAT) {
+                buf_printf(&g->bodies, "      double __a%d = (double)lyn_fuzz_between((int64_t)(%s), (int64_t)(%s)) / 10.0;\n",
+                           k, lo_expr, hi_expr);
+            } else {
+                buf_printf(&g->bodies, "      int64_t __a%d = lyn_fuzz_between((int64_t)(%s), (int64_t)(%s));\n",
+                           k, lo_expr, hi_expr);
+            }
+        }
+        buf_printf(&g->bodies, "      if (setjmp(lyn_test_env) == 0) {\n        ");
+        if (f->ret && f->ret->kind != TY_VOID && is_ref(f->ret))
+            buf_printf(&g->bodies, "%s __r = ", ctype(g, f->ret));
+        else if (f->ret && f->ret->kind != TY_VOID)
+            buf_printf(&g->bodies, "%s __r = ", ctype(g, f->ret));
+        buf_printf(&g->bodies, "lyn_fn_%s(", fn_cname(f));
+        for (int k = 0; k < f->nparams; k++) {
+            if (k) buf_puts(&g->bodies, ", ");
+            buf_printf(&g->bodies, "__a%d", k);
+        }
+        buf_puts(&g->bodies, ");\n");
+        if (f->ret && f->ret->kind != TY_VOID && is_ref(f->ret))
+            buf_puts(&g->bodies, "        lyn_release_((void *)__r);\n");
+        buf_puts(&g->bodies, "      } else { __failed = 1; break; }\n");
+        for (int k = 0; k < f->nparams; k++)
+            if (f->params[k].ty->kind == TY_STR)
+                buf_printf(&g->bodies, "      lyn_release_((void *)__a%d);\n", k);
+        buf_puts(&g->bodies, "    }\n");
+        buf_printf(&g->bodies, "    if (__failed) { printf(\"FAIL fuzz %s\\n\"); failures++; }\n"
+                               "    else printf(\"ok   fuzz %s (%%d iterations)\\n\", iterations);\n"
+                               "  }\n", f->name, f->name);
+    }
+    buf_puts(&g->bodies, "  return failures;\n}\n\n");
+}
+
+static char *gen_program_mode(Arena *a, Program *p, Diags *d, int test_mode,
+                              int fuzz_iterations) {
     G g;
     memset(&g, 0, sizeof g);
     g.a = a;
@@ -2400,11 +2759,28 @@ char *gen_program(Arena *a, Program *p, Diags *d) {
 
     for (int i = 0; i < p->nstructs; i++) gen_struct(&g, p->structs[i]);
     for (int i = 0; i < p->nfns; i++) gen_fn(&g, p->fns[i]);
+    if (test_mode) {
+        buf_puts(&g.bodies,
+                 "static jmp_buf lyn_test_env;\n"
+                 "static int lyn_test_failed;\n"
+                 "static const char *lyn_test_msg;\n"
+                 "static const char *lyn_test_file;\n"
+                 "static int lyn_test_line;\n"
+                 "static void lyn_test_hook(const char *kind, const char *msg, "
+                 "const char *file, int line) {\n"
+                 "  (void)kind; lyn_test_failed = 1; lyn_test_msg = msg; "
+                 "lyn_test_file = file; lyn_test_line = line;\n"
+                 "  longjmp(lyn_test_env, 1);\n}\n\n");
+        for (int i = 0; i < p->ntests; i++) gen_test_fn(&g, p->tests[i], i);
+        gen_fuzz_all(&g, fuzz_iterations);
+    }
 
     Buf out;
     buf_init(&out);
     buf_puts(&out, "/* generated by lyn " LYN_VERSION " — do not edit */\n");
-    buf_puts(&out, "#include \"lyn_runtime.h\"\n\n");
+    buf_puts(&out, "#include \"lyn_runtime.h\"\n");
+    if (test_mode) buf_puts(&out, "#include <setjmp.h>\n");
+    buf_puts(&out, "\n");
     buf_puts(&out, "#if defined(__GNUC__) || defined(__clang__)\n"
                    "#define LYN_UNUSED __attribute__((unused))\n"
                    "#else\n#define LYN_UNUSED\n#endif\n\n");
@@ -2483,7 +2859,36 @@ char *gen_program(Arena *a, Program *p, Diags *d) {
     FnDecl *main_fn = NULL;
     for (int i = 0; i < p->nfns; i++)
         if (strcmp(p->fns[i]->name, "main") == 0) main_fn = p->fns[i];
-    if (main_fn) {
+    if (test_mode) {
+        buf_puts(&out, "int main(int argc, char **argv) {\n"
+                       "  lyn_rt_init(argc, argv);\n"
+                       "  lyn_test_set_failure_hook(lyn_test_hook);\n");
+        if (p->nglobals > 0) buf_puts(&out, "  lyn_globals_init();\n");
+        buf_puts(&out, "  int failures = 0;\n");
+        for (int i = 0; i < p->ntests; i++) {
+            Buf nm, path;
+            buf_init(&nm);
+            buf_init(&path);
+            cstr(&nm, p->tests[i]->name ? p->tests[i]->name : "test");
+            cstr(&path, p->tests[i]->path ? p->tests[i]->path : "?");
+            buf_printf(&out,
+                       "  lyn_test_failed = 0;\n"
+                       "  if (setjmp(lyn_test_env) == 0) {\n"
+                       "    lyn_test_%d();\n"
+                       "    printf(\"ok   %%s\\n\", %s);\n"
+                       "  } else {\n"
+                       "    printf(\"FAIL %%s: %%s (%%s:%%d)\\n\", %s, lyn_test_msg, "
+                       "%s, %d);\n"
+                       "    failures++;\n"
+                       "  }\n",
+                       i, nm.data, nm.data, path.data, p->tests[i]->line);
+            buf_free(&nm);
+            buf_free(&path);
+        }
+        if (fuzz_iterations > 0)
+            buf_printf(&out, "  failures += lyn_fuzz_all(%d);\n", fuzz_iterations);
+        buf_puts(&out, "  lyn_rt_shutdown();\n  return failures ? 1 : 0;\n}\n");
+    } else if (main_fn) {
         buf_puts(&out, "int main(int argc, char **argv) {\n");
         buf_puts(&out, "  lyn_rt_init(argc, argv);\n");
         if (p->nglobals > 0) buf_puts(&out, "  lyn_globals_init();\n");
@@ -2504,4 +2909,12 @@ char *gen_program(Arena *a, Program *p, Diags *d) {
     buf_free(&g.lambdas);
     buf_free(&g.bodies);
     return arena_strdup(a, out.data ? out.data : "");
+}
+
+char *gen_program(Arena *a, Program *p, Diags *d) {
+    return gen_program_mode(a, p, d, 0, 0);
+}
+
+char *gen_program_test(Arena *a, Program *p, Diags *d, int fuzz_iterations) {
+    return gen_program_mode(a, p, d, 1, fuzz_iterations);
 }

@@ -22,7 +22,8 @@ static void usage(void) {
     printf("usage:\n");
     printf("  lyn init <project>            scaffold lyn.toml, src/main.lyn, src/util.lyn, AGENTS.md\n");
     printf("  lyn run <file.lyn> [-- args]  compile and execute\n");
-    printf("  lyn build <file.lyn> [-o out] [--release] [--asan] [--ubsan] [--prove]\n");
+    printf("  lyn build <file.lyn> [-o out] [--release] [--asan] [--ubsan] [--prove] [--test]\n");
+    printf("  lyn test [path] [--fuzz N] [--asan] [--ai-json]\n");
     printf("  lyn verify <file.lyn> [--ai-json] [--prove]\n");
     printf("  lyn fmt <file.lyn> [--check]  deterministic formatter\n");
     printf("  lyn doc [--ai]                compact reference for humans and tooling\n");
@@ -403,6 +404,17 @@ static void merge_program(Arena *a, Diags *d, Program *dst, Program *src) {
             dst->globals[dst->nglobals++] = g;
         }
     }
+    for (int i = 0; i < src->ntests; i++) {
+        TestDecl *t = src->tests[i];
+        int found = 0;
+        for (int j = 0; j < dst->ntests; j++)
+            if (dst->tests[j] == t) { found = 1; break; }
+        if (!found) {
+            dst->tests = (TestDecl **)realloc(
+                dst->tests, sizeof(TestDecl *) * (size_t)(dst->ntests + 1));
+            dst->tests[dst->ntests++] = t;
+        }
+    }
     for (int i = 0; i < src->nimports; i++) {
         int found = 0;
         for (int j = 0; j < dst->nimports; j++)
@@ -480,7 +492,24 @@ static int load_one(Arena *a, Diags *d, Mods *mods, const char *path) {
     return idx;
 }
 
-static void load_local_imports(Arena *a, Diags *d, Program *prog) {
+static void free_program_arrays(Program *p) {
+    free(p->fns);
+    free(p->structs);
+    free(p->consts);
+    free(p->tests);
+    free(p->globals);
+    free(p->imports);
+    p->fns = NULL;
+    p->structs = NULL;
+    p->consts = NULL;
+    p->tests = NULL;
+    p->globals = NULL;
+    p->imports = NULL;
+    p->nfns = p->nstructs = p->nconsts = p->ntests = 0;
+    p->nglobals = p->nimports = 0;
+}
+
+void load_local_imports(Arena *a, Diags *d, Program *prog) {
     Mods mods;
     memset(&mods, 0, sizeof mods);
     int nimp = prog->nimports;
@@ -491,6 +520,7 @@ static void load_local_imports(Arena *a, Diags *d, Program *prog) {
         int idx = load_one(a, d, &mods, path);
         if (idx >= 0) merge_program(a, d, prog, mods.items[idx].prog);
     }
+    for (int i = 0; i < mods.n; i++) free_program_arrays(mods.items[i].prog);
     free(mods.items);
 }
 
@@ -502,8 +532,8 @@ typedef struct {
     char *c_code;
 } Compile;
 
-static int compile_file(const char *path, Compile *out, int want_code,
-                        int with_imports) {
+static int compile_file_mode(const char *path, Compile *out, int want_code,
+                             int with_imports, int test_mode, int fuzz_iterations) {
     memset(out, 0, sizeof *out);
     arena_init(&out->arena);
     diags_init(&out->diags, &out->arena);
@@ -518,9 +548,19 @@ static int compile_file(const char *path, Compile *out, int want_code,
     if (with_imports && out->diags.errors == 0)
         load_local_imports(&out->arena, &out->diags, out->prog);
     if (out->diags.errors == 0) check_program(&out->arena, &out->diags, out->prog);
-    if (want_code && out->diags.errors == 0)
-        out->c_code = gen_program(&out->arena, out->prog, &out->diags);
+    if (want_code && out->diags.errors == 0) {
+        if (test_mode)
+            out->c_code = gen_program_test(&out->arena, out->prog, &out->diags,
+                                           fuzz_iterations);
+        else
+            out->c_code = gen_program(&out->arena, out->prog, &out->diags);
+    }
     return out->diags.errors == 0 ? 0 : 2;
+}
+
+static int compile_file(const char *path, Compile *out, int want_code,
+                        int with_imports) {
+    return compile_file_mode(path, out, want_code, with_imports, 0, 0);
 }
 
 static int cmd_verify(const char *path, int ai_json, int prove) {
@@ -541,12 +581,12 @@ static int cmd_verify(const char *path, int ai_json, int prove) {
     return rc;
 }
 
-static int cmd_build(const char *path, const char *outpath, int release, int asan,
-                     int ubsan) {
+static int cmd_build_mode(const char *path, const char *outpath, int release,
+                          int asan, int ubsan, int test_mode, int fuzz_iterations) {
     if (g_offline && pkg_verify_offline() != 0) return 1;
     Compile c;
-    int rc = compile_file(path, &c, 1, 1);
-    if (rc == 0 && g_prove) {
+    int rc = compile_file_mode(path, &c, 1, 1, test_mode, fuzz_iterations);
+    if (rc == 0 && g_prove && !test_mode) {
         int prc = prove_program(&c.arena, c.prog, 0);
         if (prc != 0) return prc;
         c.c_code = gen_program(&c.arena, c.prog, &c.diags);
@@ -558,7 +598,7 @@ static int cmd_build(const char *path, const char *outpath, int release, int asa
     int has_main = 0;
     for (int i = 0; i < c.prog->nfns; i++)
         if (strcmp(c.prog->fns[i]->name, "main") == 0) has_main = 1;
-    if (!has_main) {
+    if (!has_main && !test_mode) {
         fprintf(stderr,
                 "lyn: error[E1119]: build target has no `main` function\n"
                 "  hint: add `fn main() -> int { return 0 }`\n");
@@ -613,6 +653,11 @@ static int cmd_build(const char *path, const char *outpath, int release, int asa
         return 1;
     }
     return 0;
+}
+
+static int cmd_build(const char *path, const char *outpath, int release, int asan,
+                     int ubsan) {
+    return cmd_build_mode(path, outpath, release, asan, ubsan, 0, 0);
 }
 
 static int cmd_run(const char *path, int argc, char **argv, int asan, int ubsan) {
@@ -678,6 +723,10 @@ static const char *INIT_MAIN =
     "fn main() -> int {\n"
     "    io.println(greet(\"world\"))\n"
     "    return 0\n"
+    "}\n"
+    "\n"
+    "test \"greet includes the name\" {\n"
+    "    assert(greet(\"lyn\").contains(\"lyn\"))\n"
     "}\n";
 
 static const char *INIT_UTIL =
@@ -778,11 +827,30 @@ static const char *INIT_AGENTS_A =
     "\n";
 
 static const char *INIT_AGENTS_B =
+    "## Tests and the language server\n"
+    "\n"
+    "```lyn\n"
+    "test \"charge keeps a non-negative balance\" {\n"
+    "    assert_eq(charge(10, 3).unwrap(), 7)\n"
+    "}\n"
+    "```\n"
+    "\n"
+    "Run `lyn test src` for every `test` block in the project, `lyn test src --fuzz 500`\n"
+    "to generate contract-constrained inputs for scalar-parameter functions, and\n"
+    "`lyn test src --asan` to run the same suite under AddressSanitizer.\n"
+    "`lyn lsp` starts the stdio Language Server Protocol server used by the VS Code\n"
+    "extension: diagnostics, hover, go-to-definition, document symbols, completion.\n"
+    "\n"
     "## Concurrency and HTTP client\n"
     "\n"
     "`Channel<T>` is a bounded MPMC channel: `ch.send(v)`, `ch.recv()`,\n"
-    "`ch.close()`, `ch.len()`. `spawn(|| expr)` returns a `Task`; `await(t)` and\n"
-    "`t.join()` wait for it. Captured locals are ARC-retained for the task.\n"
+    "`ch.try_recv()->Option<T>`, `ch.close()`, `ch.len()`. `spawn(|| expr)` returns a\n"
+    "`Task`; `await(t)` and `t.join()->Result<T>` wait for it. Captured locals are\n"
+    "ARC-retained for the task. `sync.mutex(value)` returns `Mutex<T>` with\n"
+    "`lock()`, `unlock()`, and `with_lock(|v: T| expr)`.\n"
+    "\n"
+    "`srv.ws(\"/socket\", |ws: WebSocket, msg: str| ws.send(msg))` upgrades a\n"
+    "WebSocket route and handles ping/pong and clean close frames.\n"
     "\n"
     "Outbound HTTP lives in `std.net.http`: `http.get(url, headers)`,\n"
     "`http.post(url, body, headers)`, `http.stream_post(url, body, headers, cb)`,\n"
@@ -815,7 +883,8 @@ static const char *INIT_AGENTS_B =
     "## Std library\n"
     "\n"
     "`std.io` `std.fs` `std.json` `std.crypto` `std.db.sqlite` `std.net.http`\n"
-    "`std.ai`. Run `lyn doc --ai` for exact signatures.\n";
+    "`std.time` `std.sync` `std.process` `std.regex` `std.log` `std.ai`.\n"
+    "Run `lyn doc --ai` for exact signatures. `assert`/`assert_eq` are builtins.\n";
 
 static int append_file(const char *path, const char *data, size_t len) {
     FILE *f = fopen(path, "ab");
@@ -862,24 +931,29 @@ static int cmd_doc(int ai) {
     printf("DECL       import std.io | import util | const N: int = 1\n");
     printf("           struct S { f: T = default  invariant expr }\n");
     printf("           fn f(a: T) -> U requires C ensures C { ... }\n");
+    printf("           test \"name\" { assert(c)  assert_eq(a, b) }\n");
     printf("STMT       let x = e | let mut x: T = e | x = e | x += e | if/else | while |\n");
     printf("           for v in list | for i in 0..n | match e { p => {..} } | return | break | continue\n");
     printf("EXPR       \"a {x} b\" | [1,2] | S { f: 1 } | f(a) | x.m(a) | x.f | x[i] |\n");
     printf("           -x | !b | a+b | a==b | a && b | data |> f(a) | |x: int| x*2 | r?\n");
     printf("           chan<T>(n) | spawn(|| expr) | await(task) | task.join()\n");
+    printf("           sync.mutex(v).lock()/.unlock()/.with_lock(|v: T| e)\n");
     printf("CLOSURE    lambdas annotate params and capture outer locals by value with ARC:\n");
     printf("           let bonus = 7  map(xs, |x: int| x + bonus)\n");
+    printf("           block body: |x: int| { let y = x + 1  return y }\n");
     printf("           route handlers: srv.get(\"/x\", |req: Request| http.text(200, \"ok\"))\n");
     printf("MODULES    import util -> util.lyn beside the file (or src/util.lyn, app.util)\n");
     printf("           declarations merge into one namespace; duplicate names -> E3009\n");
     printf("CONTRACT   requires (caller)  ensures (callee, binds result)  old(x)  invariant\n");
-    printf("CONCURRENCY Channel<T>: send(v)->bool recv()->Option<T> close() len() is_empty()\n");
-    printf("            spawn(lambda)->Task; await(task)->int; Task.join()->int\n");
+    printf("CONCURRENCY Channel<T>: send(v)->bool recv()->Option<T> try_recv()->Option<T>\n");
+    printf("            close() len() is_empty(); spawn(lambda)->Task; await(task)->int\n");
+    printf("            Task.join()->Result<T>; Mutex<T> lock/unlock/with_lock\n");
     printf("RATE       srv.rate_limit(prefix, max_requests, window_sec) -> 429 + Retry-After\n");
     printf("CLI        lyn init P | lyn run F | lyn build F -o B --release [--offline]\n");
+    printf("           lyn build F --test [--fuzz N] | lyn test [path] [--fuzz N] [--asan]\n");
     printf("           lyn verify F --ai-json [--prove] | lyn add URL[@tag] | lyn fetch\n");
     printf("           lyn update [--check] [--version TAG] | lyn upgrade\n");
-    printf("           lyn fmt F | lyn doc --ai | lyn doctor\n");
+    printf("           lyn fmt F | lyn doc --ai | lyn doctor | lyn lsp\n");
     printf("UPDATE     lyn update checks GitHub, verifies the release SHA-256, and\n");
     printf("           atomically replaces bin/lyn, share/lyn runtime/std/editors/SPEC.\n");
     printf("           --check reports status only; --version TAG pins or rolls back.\n\n");
@@ -898,6 +972,7 @@ static int cmd_doc(int ai) {
     printf("           db.all(db,t) db.update(db,t,id,doc) db.delete(db,t,id) db.find(db,t,f,v)\n");
     printf("           db.count(db,t) db.exec(db,sql) db.query_json(db,sql) db.flush(db) db.close(db)\n");
     printf("std.net.http HttpServer.new(host,port) srv.get/post/put/delete(pattern,handler)\n");
+    printf("           srv.ws(pattern, |ws: WebSocket, msg: str| ...) WebSocket send/close\n");
     printf("           srv.rate_limit(prefix,max,window_sec) srv.static(prefix,dir)\n");
     printf("           srv.listen()->Result<bool>\n");
     printf("           http.json(code,body) http.text http.html http.redirect http.sse(events)\n");
@@ -905,7 +980,16 @@ static int cmd_doc(int ai) {
     printf("           HttpResponse.new() res.status(n) res.header(k,v) res.json(b) res.html(b)\n");
     printf("           client: http.get(url,h)->Result<HttpResponse> http.post(url,b,h)\n");
     printf("           http.stream_post(url,b,h,|chunk: str| bool)->Result<int>\n");
-    printf("           http.set_timeout(ms); res.status() res.text() res.header(k)\n");
+    printf("           http.set_timeout(ms) http.set_retry(max,backoff_ms)\n");
+    printf("           res.status() res.text() res.header(k)\n");
+    printf("std.time   time.now_ms() time.now_ns() time.unix_sec() time.unix_ms()\n");
+    printf("           time.iso8601(ms) time.iso8601_now() time.sleep_ms(ms)\n");
+    printf("std.process process.run(cmd,args)->Result<ProcessOutput> process.run_timeout(cmd,args,ms)\n");
+    printf("           process.cwd() process.set_cwd(p) process.env(k) process.set_env(k,v)\n");
+    printf("std.regex  regex.compile(p)->Result<Regex> regex.is_match(re,s) regex.find(re,s)\n");
+    printf("           regex.find_all(re,s)->List<str> regex.replace_all(re,s,repl)\n");
+    printf("std.log    log.debug/info/warn/error(msg) log.set_json(b) log.set_level(l)\n");
+    printf("ASSERT     assert(cond) assert_eq(a,b) -> exit 3 / test failure\n");
     printf("std.ai     ai.tool(name,desc,params) ai.call(name,args) ai.result(name,ok,out)\n");
     printf("           ai.validate_args(args,required) ai.extract_json(text) ai.repair(diag)\n");
     printf("BUILTINS   len(x) filter(l,f) map(l,f) reduce(l,init,f) sort_by(l,f) any/all(l,f)\n");
@@ -917,6 +1001,8 @@ static int cmd_doc(int ai) {
     printf("             map sort_by for_each contains index_of is_empty\n");
     printf("           Map: set get get_or has delete len keys values is_empty\n");
     printf("           Option: is_some is_none unwrap unwrap_or\n");
+    printf("           Regex: is_match find find_all replace_all\n");
+    printf("           WebSocket: send send_binary close\n");
     printf("           Result: is_ok is_err unwrap unwrap_or error\n");
     return 0;
 }
@@ -1923,6 +2009,94 @@ static int cmd_update(int check, const char *requested) {
 }
 
 
+/* --------------------------------------------------------------- tests --- */
+typedef struct {
+    char **items;
+    int n, cap;
+} StrList;
+
+static void strlist_add(StrList *l, const char *s) {
+    if (l->n == l->cap) {
+        l->cap = l->cap ? l->cap * 2 : 16;
+        l->items = (char **)realloc(l->items, sizeof(char *) * (size_t)l->cap);
+    }
+    l->items[l->n++] = strdup(s);
+}
+
+static int has_suffix(const char *s, const char *suf) {
+    size_t n = strlen(s), m = strlen(suf);
+    return n >= m && strcmp(s + n - m, suf) == 0;
+}
+
+static int collect_lyn_files(const char *path, StrList *out) {
+    struct stat st;
+    if (stat(path, &st) != 0) return -1;
+    if (S_ISREG(st.st_mode)) {
+        if (has_suffix(path, ".lyn")) strlist_add(out, path);
+        return 0;
+    }
+    if (!S_ISDIR(st.st_mode)) return 0;
+    DIR *d = opendir(path);
+    if (!d) return -1;
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, "..") ||
+            !strcmp(ent->d_name, ".git") || !strcmp(ent->d_name, ".build") ||
+            !strcmp(ent->d_name, "build") || !strcmp(ent->d_name, "target") ||
+            !strcmp(ent->d_name, "node_modules") || !strcmp(ent->d_name, "data"))
+            continue;
+        char child[PATH_MAX];
+        snprintf(child, sizeof child, "%s/%s", path, ent->d_name);
+        collect_lyn_files(child, out);
+    }
+    closedir(d);
+    return 0;
+}
+
+static int cmd_test(const char *path, int fuzz, int asan) {
+    StrList files;
+    memset(&files, 0, sizeof files);
+    if (collect_lyn_files(path, &files) != 0 || files.n == 0) {
+        fprintf(stderr, "lyn: no .lyn files found under %s\n", path);
+        free(files.items);
+        return 1;
+    }
+    char cache[1024];
+    snprintf(cache, sizeof cache, "%s", cache_root());
+    mkdir_p(cache);
+    int failures = 0;
+    for (int i = 0; i < files.n; i++) {
+        char out[PATH_MAX * 2];
+        snprintf(out, sizeof out, "%s/lyn-test-%d-%d", cache, (int)getpid(), i);
+        printf("== %s ==\n", files.items[i]);
+        fflush(stdout);
+        int rc = cmd_build_mode(files.items[i], out, 0, asan, 0, 1, fuzz);
+        if (rc != 0) {
+            failures++;
+            continue;
+        }
+        pid_t pid = fork();
+        if (pid == 0) {
+            setenv("LYN_PROG_NAME", files.items[i], 1);
+            char *args[] = {out, NULL};
+            execv(out, args);
+            _exit(127);
+        }
+        int status = 0;
+        waitpid(pid, &status, 0);
+        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) failures++;
+        remove(out);
+    }
+    for (int i = 0; i < files.n; i++) free(files.items[i]);
+    free(files.items);
+    if (failures) {
+        fprintf(stderr, "lyn: %d test target(s) failed\n", failures);
+        return 1;
+    }
+    printf("lyn: %d test target(s) passed\n", files.n);
+    return 0;
+}
+
 /* ---------------------------------------------------------------- main --- */
 int main(int argc, char **argv) {
     if (argc < 2) {
@@ -1940,6 +2114,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (!strcmp(cmd, "doctor")) return cmd_doctor();
+    if (!strcmp(cmd, "lsp")) return lsp_run();
     if (!strcmp(cmd, "update") || !strcmp(cmd, "upgrade")) {
         int check = 0;
         const char *version = NULL;
@@ -1992,6 +2167,18 @@ int main(int argc, char **argv) {
         }
         return cmd_verify(argv[2], ai, prove);
     }
+    if (!strcmp(cmd, "test")) {
+        const char *path = argc > 2 && argv[2][0] != '-' ? argv[2] : ".";
+        int fuzz = 0, asan = 0;
+        for (int i = 2; i < argc; i++) {
+            if (!strcmp(argv[i], "--fuzz") && i + 1 < argc)
+                fuzz = atoi(argv[++i]);
+            else if (!strcmp(argv[i], "--asan")) asan = 1;
+            else if (!strcmp(argv[i], "--ai-json")) { /* runner output is line based */ }
+            else if (argv[i][0] != '-' && strcmp(argv[i], path) != 0) path = argv[i];
+        }
+        return cmd_test(path, fuzz, asan);
+    }
     if (!strcmp(cmd, "build")) {
         if (argc < 3) {
             fprintf(stderr, "lyn: build needs a file\n");
@@ -2006,6 +2193,14 @@ int main(int argc, char **argv) {
             else if (!strcmp(argv[i], "--ubsan")) ubsan = 1;
             else if (!strcmp(argv[i], "--offline")) g_offline = 1;
             else if (!strcmp(argv[i], "--prove")) g_prove = 1;
+            else if (!strcmp(argv[i], "--test")) {
+                int fuzz = 0;
+                if (i + 1 < argc && !strcmp(argv[i + 1], "--fuzz") && i + 2 < argc) {
+                    fuzz = atoi(argv[i + 2]);
+                    i += 2;
+                }
+                return cmd_build_mode(argv[2], out, release, asan, ubsan, 1, fuzz);
+            }
         }
         return cmd_build(argv[2], out, release, asan, ubsan);
     }

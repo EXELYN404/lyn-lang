@@ -12,6 +12,7 @@ FILES = [
     "rt_http.c",
     "rt_net.c",
     "rt_concurrency.c",
+    "rt_std.c",
     "rt_ai.c",
     "rt_glue.c",
 ]

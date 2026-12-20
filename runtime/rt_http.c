@@ -35,6 +35,17 @@ typedef struct StaticMount {
     char *dir;
 } StaticMount;
 
+typedef struct WsRoute {
+    char *path;
+    LynFn handler;
+} WsRoute;
+
+struct LynWebSocket {
+    int fd;
+    pthread_mutex_t mu;
+    int closed;
+};
+
 typedef struct RateRule {
     char *prefix;
     double max;
@@ -61,6 +72,9 @@ struct LynHttpServer {
     int nrules;
     int rule_cap;
     RateEntry *entries;
+    WsRoute *ws_routes;
+    int nws;
+    int ws_cap;
     pthread_mutex_t rate_mu;
 };
 
@@ -195,6 +209,26 @@ void lyn_http_route_env(LynHttpServer *s, const char *method, const char *patter
     r->handler = NULL;
     r->henv = h;
     r->env = env;
+}
+
+void lyn_http_ws_route(LynHttpServer *s, const char *path, LynFn handler) {
+    if (!s || !path || !handler.f.fn1) return;
+    if (s->nws == s->ws_cap) {
+        s->ws_cap = s->ws_cap ? s->ws_cap * 2 : 4;
+        s->ws_routes = (WsRoute *)realloc(s->ws_routes,
+                                          sizeof(WsRoute) * (size_t)s->ws_cap);
+    }
+    WsRoute *r = &s->ws_routes[s->nws++];
+    r->path = strdup(path);
+    r->handler = handler;
+    if (r->handler.env) lyn_retain_(r->handler.env);
+}
+
+static WsRoute *match_ws(LynHttpServer *s, const char *path) {
+    if (!s) return NULL;
+    for (int i = 0; i < s->nws; i++)
+        if (strcmp(s->ws_routes[i].path, path) == 0) return &s->ws_routes[i];
+    return NULL;
 }
 
 void lyn_http_rate_limit(LynHttpServer *s, const char *prefix, int64_t max_requests,
@@ -643,7 +677,7 @@ static void send_all(int fd, const char *buf, size_t n) {
 static void send_response(int fd, LynHttpResponse *r, int keep_alive) {
     char head[4096];
     int n = snprintf(head, sizeof head,
-                     "HTTP/1.1 %d %s\r\nServer: lyn/1.0.1\r\nContent-Type: %s\r\n",
+                     "HTTP/1.1 %d %s\r\nServer: lyn/1.1.0\r\nContent-Type: %s\r\n",
                      r->status, status_text(r->status), r->ctype);
     send_all(fd, head, (size_t)n);
     for (int i = 0; i < r->nh; i++) {
@@ -684,6 +718,235 @@ static void resp_free(LynHttpResponse *resp) {
     lyn_release_((void *)resp);
 }
 
+
+/* ----------------------------------------------------------- websocket ---- */
+typedef struct {
+    uint32_t h[5];
+    uint64_t len;
+    unsigned char buf[64];
+    size_t n;
+} Sha1;
+
+static uint32_t rol32(uint32_t x, int n) { return (x << n) | (x >> (32 - n)); }
+
+static void sha1_block(Sha1 *s, const unsigned char *p) {
+    uint32_t w[80];
+    for (int i = 0; i < 16; i++)
+        w[i] = ((uint32_t)p[i * 4] << 24) | ((uint32_t)p[i * 4 + 1] << 16) |
+               ((uint32_t)p[i * 4 + 2] << 8) | p[i * 4 + 3];
+    for (int i = 16; i < 80; i++)
+        w[i] = rol32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+    uint32_t a = s->h[0], b = s->h[1], c = s->h[2], d = s->h[3], e = s->h[4];
+    for (int i = 0; i < 80; i++) {
+        uint32_t f, k;
+        if (i < 20) { f = (b & c) | ((~b) & d); k = 0x5A827999; }
+        else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1; }
+        else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC; }
+        else { f = b ^ c ^ d; k = 0xCA62C1D6; }
+        uint32_t t = rol32(a, 5) + f + e + k + w[i];
+        e = d; d = c; c = rol32(b, 30); b = a; a = t;
+    }
+    s->h[0] += a; s->h[1] += b; s->h[2] += c; s->h[3] += d; s->h[4] += e;
+}
+
+static void sha1_init(Sha1 *s) {
+    s->h[0] = 0x67452301; s->h[1] = 0xEFCDAB89; s->h[2] = 0x98BADCFE;
+    s->h[3] = 0x10325476; s->h[4] = 0xC3D2E1F0;
+    s->len = 0; s->n = 0;
+}
+
+static void sha1_update(Sha1 *s, const void *data, size_t len) {
+    const unsigned char *p = (const unsigned char *)data;
+    s->len += len;
+    while (len) {
+        size_t take = 64 - s->n;
+        if (take > len) take = len;
+        memcpy(s->buf + s->n, p, take);
+        s->n += take; p += take; len -= take;
+        if (s->n == 64) { sha1_block(s, s->buf); s->n = 0; }
+    }
+}
+
+static void sha1_final(Sha1 *s, unsigned char out[20]) {
+    uint64_t bits = s->len * 8;
+    unsigned char pad = 0x80;
+    sha1_update(s, &pad, 1);
+    unsigned char zero = 0;
+    while (s->n != 56) sha1_update(s, &zero, 1);
+    unsigned char lenbuf[8];
+    for (int i = 0; i < 8; i++) lenbuf[i] = (unsigned char)(bits >> (56 - i * 8));
+    sha1_update(s, lenbuf, 8);
+    for (int i = 0; i < 5; i++) {
+        out[i * 4] = (unsigned char)(s->h[i] >> 24);
+        out[i * 4 + 1] = (unsigned char)(s->h[i] >> 16);
+        out[i * 4 + 2] = (unsigned char)(s->h[i] >> 8);
+        out[i * 4 + 3] = (unsigned char)s->h[i];
+    }
+}
+
+static char *base64_encode(const unsigned char *data, size_t len) {
+    static const char tbl[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t n = ((len + 2) / 3) * 4;
+    char *out = (char *)malloc(n + 1);
+    size_t j = 0;
+    for (size_t i = 0; i < len; i += 3) {
+        uint32_t v = (uint32_t)data[i] << 16;
+        if (i + 1 < len) v |= (uint32_t)data[i + 1] << 8;
+        if (i + 2 < len) v |= data[i + 2];
+        out[j++] = tbl[(v >> 18) & 63];
+        out[j++] = tbl[(v >> 12) & 63];
+        out[j++] = i + 1 < len ? tbl[(v >> 6) & 63] : '=';
+        out[j++] = i + 2 < len ? tbl[v & 63] : '=';
+    }
+    out[j] = 0;
+    return out;
+}
+
+static int ws_send_frame(LynWebSocket *ws, int opcode, const char *data, size_t len) {
+    if (!ws || ws->fd < 0 || ws->closed) return 0;
+    unsigned char head[10];
+    size_t hn = 0;
+    head[hn++] = (unsigned char)(0x80 | (opcode & 0x0f));
+    if (len < 126) {
+        head[hn++] = (unsigned char)len;
+    } else if (len <= 0xffff) {
+        head[hn++] = 126;
+        head[hn++] = (unsigned char)(len >> 8);
+        head[hn++] = (unsigned char)len;
+    } else {
+        head[hn++] = 127;
+        for (int i = 7; i >= 0; i--) head[hn++] = (unsigned char)((uint64_t)len >> (i * 8));
+    }
+    pthread_mutex_lock(&ws->mu);
+    send_all(ws->fd, (const char *)head, hn);
+    if (len) send_all(ws->fd, data, len);
+    pthread_mutex_unlock(&ws->mu);
+    return 1;
+}
+
+bool lyn_ws_send(LynWebSocket *ws, LynStr *text, int text_frame) {
+    if (!text) return ws_send_frame(ws, text_frame ? 1 : 2, "", 0) != 0;
+    return ws_send_frame(ws, text_frame ? 1 : 2, text->data, (size_t)text->len) != 0;
+}
+
+void lyn_ws_close(LynWebSocket *ws, int code, const char *reason) {
+    if (!ws || ws->closed) return;
+    unsigned char payload[128];
+    size_t rn = reason ? strlen(reason) : 0;
+    if (rn > 120) rn = 120;
+    payload[0] = (unsigned char)(code >> 8);
+    payload[1] = (unsigned char)code;
+    if (rn) memcpy(payload + 2, reason, rn);
+    ws_send_frame(ws, 8, (const char *)payload, rn + 2);
+    ws->closed = 1;
+    shutdown(ws->fd, SHUT_RDWR);
+}
+
+static int ws_read_exact(int fd, void *buf, size_t n) {
+    size_t got = 0;
+    while (got < n) {
+        ssize_t r = recv(fd, (char *)buf + got, n - got, 0);
+        if (r == 0) return 0;
+        if (r < 0) { if (errno == EINTR) continue; return -1; }
+        got += (size_t)r;
+    }
+    return 1;
+}
+
+static void ws_handle(LynHttpServer *s, int fd, LynHttpRequest *req, WsRoute *route) {
+    (void)s;
+    const char *key = hdr_find(req, "Sec-WebSocket-Key");
+    if (!key) {
+        const char *bad = "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n";
+        send_all(fd, bad, strlen(bad));
+        return;
+    }
+    char concat[256];
+    snprintf(concat, sizeof concat, "%s258EAFA5-E914-47DA-95CA-C5AB0DC85B11", key);
+    Sha1 sh;
+    sha1_init(&sh);
+    sha1_update(&sh, concat, strlen(concat));
+    unsigned char digest[20];
+    sha1_final(&sh, digest);
+    char *accept = base64_encode(digest, sizeof digest);
+    char head[512];
+    int n = snprintf(head, sizeof head,
+                     "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+                     "Connection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n",
+                     accept);
+    free(accept);
+    send_all(fd, head, (size_t)n);
+
+    LynWebSocket ws;
+    ws.fd = fd;
+    ws.closed = 0;
+    pthread_mutex_init(&ws.mu, NULL);
+    for (;;) {
+        unsigned char h[2];
+        int rr = ws_read_exact(fd, h, 2);
+        if (rr <= 0) break;
+        int fin = h[0] & 0x80;
+        int opcode = h[0] & 0x0f;
+        int masked = h[1] & 0x80;
+        uint64_t len = h[1] & 0x7f;
+        if (len == 126) {
+            unsigned char x[2];
+            if (ws_read_exact(fd, x, 2) <= 0) break;
+            len = ((uint64_t)x[0] << 8) | x[1];
+        } else if (len == 127) {
+            unsigned char x[8];
+            if (ws_read_exact(fd, x, 8) <= 0) break;
+            len = 0;
+            for (int i = 0; i < 8; i++) len = (len << 8) | x[i];
+        }
+        if (len > 8 * 1024 * 1024) break;
+        unsigned char mask[4] = {0, 0, 0, 0};
+        if (masked && ws_read_exact(fd, mask, 4) <= 0) break;
+        char *payload = (char *)malloc((size_t)len + 1);
+        if (!payload) break;
+        if (len && ws_read_exact(fd, payload, (size_t)len) <= 0) { free(payload); break; }
+        if (masked)
+            for (uint64_t i = 0; i < len; i++) payload[i] ^= (char)mask[i % 4];
+        payload[len] = 0;
+        if (opcode == 8) {
+            lyn_ws_close(&ws, 1000, "normal");
+            free(payload);
+            break;
+        }
+        if (opcode == 9) {
+            ws_send_frame(&ws, 10, payload, (size_t)len);
+            free(payload);
+            continue;
+        }
+        if (opcode == 10) { free(payload); continue; }
+        if (opcode == 1 || opcode == 2) {
+            LynStr *msg = lyn_str_newn(payload, (size_t)len);
+            free(payload);
+            LynValue out = lyn_val_void();
+            if (route->handler.f.fn1) {
+                if (route->handler.arity >= 2)
+                    out = route->handler.f.fn2(route->handler.env,
+                                               lyn_val_ptr(&ws), lyn_val_ptr(msg));
+                else if (route->handler.arity == 1)
+                    out = route->handler.f.fn1(route->handler.env, lyn_val_ptr(msg));
+                else
+                    out = route->handler.f.fn1(route->handler.env, lyn_val_void());
+            }
+            if (out.tag == LYN_TAG_PTR && out.as.p) lyn_release_(out.as.p);
+            lyn_release_((void *)msg);
+            if (ws.closed) break;
+            (void)fin;
+            continue;
+        }
+        free(payload);
+        lyn_ws_close(&ws, 1003, "unsupported");
+        break;
+    }
+    ws.closed = 1;
+    pthread_mutex_destroy(&ws.mu);
+}
+
 static void handle_conn(LynHttpServer *s, int fd) {
     struct timeval tv = {5, 0};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
@@ -710,6 +973,14 @@ static void handle_conn(LynHttpServer *s, int fd) {
                 rr, rr == 413 ? "payload_too_large" : "bad_request");
             send_response(fd, err, 0);
             resp_free(err);
+            req_free(&req);
+            free(pending);
+            return;
+        }
+        const char *upgrade = hdr_find(&req, "Upgrade");
+        WsRoute *wsr = match_ws(s, req.path);
+        if (upgrade && wsr && strcasecmp(upgrade, "websocket") == 0) {
+            ws_handle(s, fd, &req, wsr);
             req_free(&req);
             free(pending);
             return;

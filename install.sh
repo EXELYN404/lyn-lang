@@ -1,7 +1,7 @@
 #!/bin/sh
 # Copyright 2026 Exelyn-Research. Apache-2.0.
 # Lyn installer for a local checkout, an extracted release tarball, or:
-#   curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.0.3/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.1.0/install.sh | sh
 set -eu
 
 REPO="${LYN_REPO:-Exelyn-Research/lyn-lang}"
@@ -60,7 +60,7 @@ resolve_tag() {
             return 0
         fi
     fi
-    printf 'v1.0.3\n'
+    printf 'v1.1.0\n'
 }
 
 script_dir=$(CDPATH= cd "$(dirname "$0")" 2>/dev/null && pwd || pwd)
@@ -134,6 +134,7 @@ install_editor_support() {
 
     rm -rf "$SHARE_DIR/editors"
     cp -R editors "$SHARE_DIR/editors"
+    chmod -R a+rX "$SHARE_DIR/editors"
 
     if [ -f assets/logo.svg ]; then
         icon_dir="$PREFIX/share/icons/hicolor/scalable/mimetypes"
@@ -211,6 +212,7 @@ install -m 0755 "$BINARY" "$BIN_DIR/lyn"
 rm -rf "$SHARE_DIR/runtime" "$SHARE_DIR/std"
 cp -R runtime "$SHARE_DIR/runtime"
 cp -R std "$SHARE_DIR/std"
+chmod -R a+rX "$SHARE_DIR/runtime" "$SHARE_DIR/std"
 install -m 0644 SPEC.md "$SHARE_DIR/SPEC.md"
 install_editor_support
 

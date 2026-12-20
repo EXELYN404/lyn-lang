@@ -1,9 +1,9 @@
 # Lyn empirical benchmarks
 
-Generated: 2026-12-20T06:30:45Z
+Generated: 2026-12-20T12:18:15Z
 
 - CPU: AMD EPYC 9B14 (4 cores)
-- Lyn: lyn 1.0.3 (C11, ARC, contract-verified)
+- Lyn: lyn 1.1.0 (C11, ARC, contract-verified)
 - C: cc (Debian 14.2.0-19) 14.2.0
 - C++: g++ (Debian 14.2.0-19) 14.2.0
 - Workload: recursive fib(32), release build, median of 3 runs
@@ -12,24 +12,38 @@ Generated: 2026-12-20T06:30:45Z
 
 | Language | Compile ms | Peak compile RSS MB | Binary KB | fib(32) ms | HTTP req/s | HTTP p99 ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Lyn | 121 | 26 | 99 | 10 | 25781.9 | 0.898 |
-| C (gcc -O2) | 62 | 25 | 16 | 4 | 34919.9 | 1.588 |
-| C++ (g++ -O2) | 76 | 28 | 16 | 4 | 33468.7 | 2.71 |
+| Lyn | 81 | 27 | 103 | 4 | 26669.2 | 0.407 |
+| C (gcc -O2) | 64 | 26 | 16 | 4 | 34377.9 | 1.582 |
+| C++ (g++ -O2) | 77 | 28 | 16 | 4 | 35520.7 | 1.674 |
 
 ## Six-language comparison
 
-| Language | Status on this host | Compile ms | Binary KB | HTTP req/s | p99 ms | Contracts |
-| --- | --- | ---: | ---: | ---: | ---: | --- |
-| **Lyn** | measured | 121 | 99 | 25781.9 | 0.898 | requires / ensures / invariant / old |
-| C (gcc) | measured | 62 | 16 | 34919.9 | 1.588 | none |
-| C++20 | measured | 76 | 16 | 33468.7 | 2.71 | none until C++26 |
-| Rust | toolchain absent | n/a | 300-2000 typical | n/a | n/a | external crates / macros |
-| Go | toolchain absent | n/a | 2000-8000 typical | n/a | n/a | none |
-| Zig | toolchain absent | n/a | 100-1000 typical | n/a | n/a | none |
-| Anthropic Rattle | research preview absent | n/a | research artifact | n/a | n/a | dependent types / AnTT proofs |
+| Language | Host status | Compile ms | Binary KB | HTTP req/s | p99 ms | Memory/backend | Contracts |
+| --- | --- | ---: | ---: | ---: | ---: | --- | --- |
+| **Lyn** | measured | 81 | 103 | 26669.2 | 0.407 | ARC + C99 | requires / ensures / invariant / old |
+| **Rust** | rustc/cargo absent | n/a | 300-2000 baseline | n/a | n/a | borrow checker + LLVM | external crates/macros |
+| **Go** | go absent | n/a | 2000-8000 baseline | n/a | n/a | tracing GC + native backend | none |
+| **C++20** | measured | 77 | 16 | 35520.7 | 1.674 | RAII/manual + GCC/LLVM | none until C++26 |
+| **Zig** | zig absent | n/a | 100-1000 baseline | n/a | n/a | explicit allocators + LLVM | none |
+| **Anthropic Rattle** | research preview absent | n/a | research artifact | n/a | n/a | AnTT dependent types -> x86 | dependent-type proofs |
 
-HTTP server build: Lyn 100ms/95KB, C 58ms/16KB, C++ 468ms/18KB.
+HTTP server build: Lyn 60ms/103KB, C 60ms/16KB, C++ 472ms/18KB.
 
-> Rust, Go, Zig and Anthropic Rattle are not present on this host.
-> Their architectural/ecosystem baselines are cited in README.md and are not
-> presented as measurements from this machine.
+## Cited baselines (not measured here)
+
+- Rust: rustc uses MIR + LLVM, borrow checking and monomorphization; the
+  toolchain is large (>500 MB installed) and binary size depends on std
+  and allocator. <https://www.rust-lang.org/>
+- Go: tracing GC, fast package-at-a-time compilation, static binaries
+  usually 2-8 MB. <https://go.dev/doc/>
+- C++20: RAII/manual memory and heavy template/header compilation;
+  contracts are standardized for C++26, not C++20.
+  <https://en.cppreference.com/w/cpp/language/contracts>
+- Zig: explicit allocators, comptime, small toolchain and fast C interop;
+  no built-in ARC or contract verifier. <https://ziglang.org/documentation/master/>
+- Anthropic Rattle: research-preview systems language with AnTT
+  dependent-type verification down to x86; not packaged as a general
+  production full-stack toolchain. <https://www.anthropic.com/research>
+
+> Rust, Go, Zig and Anthropic Rattle are not present on this host. Their
+> rows cite architectural/ecosystem baselines and are not measurements.

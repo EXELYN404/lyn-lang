@@ -167,8 +167,8 @@ def run_installer():
 
         version = subprocess.run([os.path.join(prefix, "bin/lyn"), "version"],
                                  capture_output=True, text=True, timeout=30)
-        if "1.0.3" not in version.stdout:
-            return fail("installed compiler version is not 1.0.3")
+        if "1.1.0" not in version.stdout:
+            return fail("installed compiler version is not 1.1.0")
 
     return True
 

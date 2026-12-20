@@ -13,7 +13,14 @@
 #endif
 
 static int64_t g_timeout_ms = 30000;
+static int g_retry_max = 0;
+static int64_t g_retry_backoff_ms = 200;
 static pthread_mutex_t g_timeout_mu = PTHREAD_MUTEX_INITIALIZER;
+#ifdef LYN_HAS_CURL
+static pthread_mutex_t g_share_mu = PTHREAD_MUTEX_INITIALIZER;
+static CURLSH *g_share = NULL;
+static pthread_once_t g_share_once = PTHREAD_ONCE_INIT;
+#endif
 
 void lyn_http_set_timeout(int64_t ms) {
     if (ms <= 0) return;
@@ -21,6 +28,34 @@ void lyn_http_set_timeout(int64_t ms) {
     g_timeout_ms = ms;
     pthread_mutex_unlock(&g_timeout_mu);
 }
+
+void lyn_http_set_retry(int64_t max_retries, int64_t backoff_ms) {
+    g_retry_max = max_retries > 0 ? (int)max_retries : 0;
+    g_retry_backoff_ms = backoff_ms > 0 ? backoff_ms : 200;
+}
+
+#ifdef LYN_HAS_CURL
+static void share_lock(CURL *handle, curl_lock_data data, curl_lock_access access,
+                       void *userptr) {
+    (void)handle; (void)data; (void)access; (void)userptr;
+    pthread_mutex_lock(&g_share_mu);
+}
+static void share_unlock(CURL *handle, curl_lock_data data, void *userptr) {
+    (void)handle; (void)data; (void)userptr;
+    pthread_mutex_unlock(&g_share_mu);
+}
+static void share_init(void) {
+    g_share = curl_share_init();
+    if (!g_share) return;
+    curl_share_setopt(g_share, CURLSHOPT_LOCKFUNC, share_lock);
+    curl_share_setopt(g_share, CURLSHOPT_UNLOCKFUNC, share_unlock);
+    curl_share_setopt(g_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
+    curl_share_setopt(g_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_SSL_SESSION);
+#ifdef CURL_LOCK_DATA_CONNECT
+    curl_share_setopt(g_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_CONNECT);
+#endif
+}
+#endif
 
 #ifdef LYN_HAS_CURL
 static int64_t net_timeout_ms(void) {
@@ -107,11 +142,23 @@ static struct curl_slist *build_headers(LynMap *headers) {
     return list;
 }
 
+static void resp_clear_headers(LynHttpResponse *r) {
+    for (int i = 0; i < r->nh; i++) {
+        free(r->hnames[i]);
+        free(r->hvalues[i]);
+        r->hnames[i] = NULL;
+        r->hvalues[i] = NULL;
+    }
+    r->nh = 0;
+}
+
 static LynRes *request(LynStr *url, LynStr *body, LynMap *headers, int post,
                        LynFn *stream) {
     if (!url || !url->data[0]) return lyn_res_err_owned(lyn_str_new("http: empty URL"));
     CURL *c = curl_easy_init();
     if (!c) return lyn_res_err_owned(lyn_str_new("http: cannot initialize libcurl"));
+    pthread_once(&g_share_once, share_init);
+    if (g_share) curl_easy_setopt(c, CURLOPT_SHARE, g_share);
 
     LynHttpResponse *resp = lyn_http_client_response(0, "", 0);
 
@@ -126,7 +173,7 @@ static LynRes *request(LynStr *url, LynStr *body, LynMap *headers, int post,
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 2L);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "lyn/2.0.0");
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "lyn/1.1.0");
     curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, (long)net_timeout_ms());
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, (long)net_timeout_ms());
     curl_easy_setopt(c, CURLOPT_ERRORBUFFER, errbuf);
@@ -146,7 +193,20 @@ static LynRes *request(LynStr *url, LynStr *body, LynMap *headers, int post,
         curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, write_body);
         curl_easy_setopt(c, CURLOPT_WRITEDATA, &out);
     }
-    CURLcode rc = curl_easy_perform(c);
+    CURLcode rc = CURLE_OK;
+    int attempt = 0;
+    for (;;) {
+        out.len = 0;
+        if (out.data) out.data[0] = 0;
+        resp_clear_headers(resp);
+        rc = curl_easy_perform(c);
+        if (rc == CURLE_OK || attempt >= g_retry_max) break;
+        attempt++;
+        struct timespec ts;
+        ts.tv_sec = (time_t)(g_retry_backoff_ms / 1000);
+        ts.tv_nsec = (long)((g_retry_backoff_ms % 1000) * 1000000L);
+        nanosleep(&ts, NULL);
+    }
     if (rc != CURLE_OK) {
         LynStr *s = lyn_str_new_parts(
             (const char *const[]){"http: ", errbuf[0] ? errbuf : curl_easy_strerror(rc)},
@@ -212,6 +272,8 @@ LynRes *lyn_http_client_stream_post(LynStr *url, LynStr *body, LynMap *headers,
     if (!url || !url->data[0]) return lyn_res_err_owned(lyn_str_new("http: empty URL"));
     CURL *c = curl_easy_init();
     if (!c) return lyn_res_err_owned(lyn_str_new("http: cannot initialize libcurl"));
+    pthread_once(&g_share_once, share_init);
+    if (g_share) curl_easy_setopt(c, CURLOPT_SHARE, g_share);
     struct curl_slist *hdrs = build_headers(headers);
     char errbuf[CURL_ERROR_SIZE];
     errbuf[0] = 0;
@@ -223,7 +285,7 @@ LynRes *lyn_http_client_stream_post(LynStr *url, LynStr *body, LynMap *headers,
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 2L);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "lyn/2.0.0");
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "lyn/1.1.0");
     curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, (long)net_timeout_ms());
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, (long)net_timeout_ms());
     curl_easy_setopt(c, CURLOPT_ERRORBUFFER, errbuf);
@@ -249,8 +311,6 @@ LynRes *lyn_http_client_stream_post(LynStr *url, LynStr *body, LynMap *headers,
 }
 
 #else /* LYN_HAS_CURL */
-
-void lyn_http_set_timeout(int64_t ms) { (void)ms; }
 
 LynRes *lyn_http_client_get(LynStr *url, LynMap *headers) {
     (void)url; (void)headers;

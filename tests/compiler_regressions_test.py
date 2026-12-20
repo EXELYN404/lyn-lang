@@ -38,7 +38,37 @@ def main():
         if run.returncode != 0 or run.stdout.strip() != "256":
             print("FAIL: nested list loop output: %r" % run.stdout)
             return 1
-    print("compiler regression ok: collision-safe list loop counter")
+        # Formatter round-trip: inferred lambda types must survive `lyn fmt`.
+        fmt_src = os.path.join(tmp, "lambda_fmt.lyn")
+        with open(fmt_src, "w", encoding="utf-8") as f:
+            f.write("""import std.io
+
+fn main() -> int {
+    let base: int = 10
+    let add = |x: int| { return x + base }
+    let mul = |x: int| { x * 2 }
+    io.println(add(3) + mul(1))
+    return 0
+}
+""")
+        fmt = subprocess.run([LYN, "fmt", fmt_src], capture_output=True,
+                             text=True, timeout=30)
+        if fmt.returncode != 0:
+            print("FAIL: lyn fmt rejected a block lambda:", fmt.stderr)
+            return 1
+        fmt_bin = os.path.join(tmp, "lambda_fmt")
+        build = subprocess.run([LYN, "build", fmt_src, "-o", fmt_bin,
+                                "--release"], capture_output=True, text=True,
+                               timeout=60)
+        if build.returncode != 0:
+            print("FAIL: formatted lambda did not build:", build.stderr)
+            return 1
+        run = subprocess.run([fmt_bin], capture_output=True, text=True,
+                             timeout=30)
+        if run.returncode != 0 or run.stdout.strip() != "15":
+            print("FAIL: formatted lambda output: %r" % run.stdout)
+            return 1
+    print("compiler regression ok: collision-safe list loop counter and lambda fmt")
     return 0
 
 

@@ -24,6 +24,10 @@ jobs:
         run: make -j"$(nproc)"
       - name: Round 1 - language and contracts
         run: python3 tests/run_tests.py
+      - name: Round 1b - inline test blocks and fuzz
+        run: python3 tests/test_blocks_test.py
+      - name: Round 1c - language server
+        run: python3 tests/lsp_test.py
       - name: Round 2 - AddressSanitizer, zero leaks
         run: python3 tests/run_asan.py
       - name: SMT contract proof smoke test
@@ -51,6 +55,10 @@ jobs:
         run: python3 tests/http/rate_limit_test.py
       - name: Round 3c - HTTP keep-alive
         run: python3 tests/http/keep_alive_test.py
+      - name: Round 3d - WebSocket
+        run: python3 tests/http/websocket_test.py
+      - name: Round 3e - capturing route lambdas
+        run: python3 tests/http/closure_route_test.py
       - name: Editor syntax, MIME, and installer assets
         run: python3 tests/editor_syntax_test.py
       - name: Enterprise - compiler fuzz
@@ -67,6 +75,7 @@ jobs:
         run: ./lyn build examples/exelyn_agent_cloud/src/main.lyn -o /tmp/exelyn-agent-cloud --release
       - name: SaaS end-to-end
         run: |
+          # e2e.py covers the SPA, API, auth isolation, playground rate limit and SSE.
           /tmp/exelyn-agent-cloud > /tmp/exelyn.log 2>&1 &
           echo $! > /tmp/exelyn.pid
           for i in $(seq 1 100); do
@@ -90,6 +99,7 @@ jobs:
           test -f /tmp/lyn-prefix/share/lyn/editors/vim/syntax/lyn.vim
           test -f /tmp/lyn-prefix/share/icons/hicolor/scalable/mimetypes/text-x-lyn.svg
           test -f /tmp/lyn-prefix/share/mime/packages/lyn-mime.xml
+          /tmp/lyn-prefix/bin/lyn doctor
       - name: Upload test logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -119,11 +129,13 @@ jobs:
           install -m 0755 lyn "$STAGE/bin/lyn"
           cp -R runtime "$STAGE/runtime"
           cp -R std "$STAGE/std"
+          chmod -R a+rX "$STAGE/runtime" "$STAGE/std"
           cp -R editors "$STAGE/editors"
           mkdir -p "$STAGE/assets"
           install -m 0644 assets/logo.svg "$STAGE/assets/logo.svg"
           install -m 0755 install.sh "$STAGE/install.sh"
           install -m 0644 SPEC.md "$STAGE/SPEC.md"
+          cp editors/vscode/lyn-lang-1.1.0.vsix .
           tar -czf lyn-linux-x86_64.tar.gz "$STAGE"
           sha256sum lyn-linux-x86_64.tar.gz > lyn-linux-x86_64.tar.gz.sha256
       - name: Publish release
@@ -132,5 +144,6 @@ jobs:
           files: |
             lyn-linux-x86_64.tar.gz
             lyn-linux-x86_64.tar.gz.sha256
+            lyn-lang-1.1.0.vsix
           generate_release_notes: true
           fail_on_unmatched_files: true

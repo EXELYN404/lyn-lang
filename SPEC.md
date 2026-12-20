@@ -2,7 +2,7 @@
   <img src="assets/logo.svg" width="48" height="48" alt="Lyn">
 </p>
 
-# Lyn Language Specification — v1.0.3
+# Lyn Language Specification — v1.1.0
 
 **Exelyn-Research** · file extension `.lyn` · CLI binary `lyn`
 
@@ -52,7 +52,7 @@ test servers. `lyn update --check` never writes files, and
 
 ```json
 {
-  "tool": "lyn", "version": "1.0.3", "file": "src/main.lyn",
+  "tool": "lyn", "version": "1.1.0", "file": "src/main.lyn",
   "ok": false, "errors": 1, "warnings": 0,
   "diagnostics": [
     {
@@ -107,7 +107,13 @@ lyn: contract violation: requires `amount > 0` in fn transfer_credits (src/main.
 | `Map<K,V>` | hash map; `K` ∈ {`str`, `int`} |
 | `Option<T>` | `some(v)` or `none()` |
 | `Result<T>` | `ok(v)` or `err(message: str)` |
+| `Channel<T>` | bounded multi-producer/multi-consumer queue |
+| `Task<T>` | handle returned by `spawn`; `await` or `join` |
+| `Mutex<T>` | lock-protected value; `lock`, `unlock`, `with_lock` |
+| `ProcessOutput` | exit code and captured stdout/stderr from `std.process` |
+| `Regex` | compiled pattern handle from `std.regex` |
 | `HttpRequest`, `HttpResponse` | builtin handles from `std.net.http` |
+| `WebSocket` | upgraded full-duplex connection handle |
 | `Name` | user struct |
 
 `int` widens to `float` implicitly in arithmetic and calls. No other implicit
@@ -198,6 +204,11 @@ continue
 expr                           // expression statement (calls)
 ```
 
+`test "name" { … }` is a top-level test block. `lyn test [path] [--fuzz N]`
+compiles each target in test mode, runs every `test` block, and optionally
+fuzzes scalar function parameters against their contracts. `lyn build file
+--test` embeds the same runner in a normal build.
+
 `match` arms support integer, string, boolean literals, `|` alternatives,
 range patterns `a..b`, `ok(x)`, `err(x)`, `some(x)`, `none`, and `_`.
 Arms are blocks `{ … }` or single expressions.
@@ -220,6 +231,7 @@ Arms are blocks `{ … }` or single expressions.
 | binary | `a + b`, `a && b`, `a == b` (`&&` and `||` short-circuit) |
 | pipeline | `data \|> filter(positive) \|> map(double)` |
 | lambda | `\|x: int\| x * 2` (captures outer locals by value) |
+| block lambda | `\|x: int\| { let y = x + 1  return y }` |
 | error propagation | `let user = db.get_user(id)?` |
 | ternary-free | use `if` expressions: `let n = if ok { 1 } else { 0 }` |
 
@@ -234,7 +246,9 @@ Lambdas capture outer locals by value. The compiler builds an ARC-managed
 environment: reference captures are retained when the closure is created and
 released when it dies. Captured values are read-only snapshots; mutate through
 a reference type when shared state is required. Closures work in `filter`,
-`map`, `sort_by`, and HTTP route handlers.
+`map`, `sort_by`, HTTP route handlers, `spawn`, and `with_lock`. A lambda body
+may be an expression or a block; a block returns its last expression or an
+explicit `return`.
 
 **Pipeline semantics:** `value |> f(a, b)` ≡ `f(value, a, b)`; the piped value
 becomes the **first** argument. Chains associate left.
@@ -308,12 +322,46 @@ purpose-built WAL engine so a Lyn binary stays dependency-free.
 `http.sse(events: List<str>) -> HttpResponse` — `text/event-stream`, one
   `data:` frame per element, flushed incrementally
 `http.serve(srv, port: int) -> Result<bool>` — thread pool, keep-alive, blocking
+`srv.listen() -> Result<bool>` — starts the server with its configured host/port
+`srv.rate_limit(prefix: str, max_requests: int, window_sec: int)` — thread-safe
+  token bucket applied to matching paths; excess requests get `429` and
+  `Retry-After`
+`srv.ws(pattern, handler: fn(WebSocket, str) -> void)` — WebSocket upgrade;
+  ping/pong and close frames are handled by the runtime
+`WebSocket.send(text)`, `ws.send_binary(bytes)`, `ws.close(code, reason)`
 `req.method`, `req.path`, `req.body`, `req.header(name) -> str`,
 `req.query(name) -> Option<str>`, `req.param(name) -> Option<str>`
 `http.cors(resp, origin)`
 
+Client helpers: `http.get(url, headers) -> Result<HttpResponse>`,
+`http.post(url, body, headers)`, `http.stream_post(...)`,
+`http.set_timeout(ms)`, and `http.set_retry(max_retries, backoff_ms)`.
+
 ### `std.time`
-`time.now_ms() -> int` — milliseconds since the Unix epoch.
+`time.now_ms() -> int`, `time.now_ns() -> int`, `time.unix_sec() -> int`,
+`time.unix_ms() -> int`, `time.iso8601(ms) -> str`, `time.iso8601_now() -> str`,
+`time.sleep_ms(ms)`.
+
+### `std.sync`
+`sync.mutex(initial) -> Mutex<T>`; `m.lock() -> T`, `m.unlock()`,
+`m.with_lock(|v: T| expr)`. Locks are re-entrant per thread and safe across
+HTTP workers and spawned tasks.
+
+### `std.process`
+`process.run(cmd, args: List<str>) -> Result<ProcessOutput>`,
+`process.run_timeout(cmd, args, timeout_ms)`, `process.cwd() -> str`,
+`process.set_cwd(path) -> Result<bool>`, `process.env(name) -> Option<str>`,
+`process.set_env(name, value) -> bool`. `ProcessOutput` exposes `exit_code`,
+`stdout_text`, and `stderr_text`.
+
+### `std.regex`
+`regex.compile(pattern) -> Result<Regex>`, `re.is_match(text) -> bool`,
+`re.find(text) -> Option<str>`, `re.find_all(text) -> List<str>`,
+`re.replace_all(text, replacement) -> str`.
+
+### `std.log`
+`log.debug/info/warn/error(msg)`, `log.set_json(on)`, `log.set_level(level)`.
+Messages are written to stderr; JSON mode emits one object per line.
 
 ### `std.ai`
 `ai.tool(name, description, params: Json) -> Json` — JSON-schema tool descriptor
@@ -354,19 +402,21 @@ Diagnostic codes: `E1xxx` lexical/syntax, `E2xxx` contract, `E3xxx` type/semanti
 ## 10. Grammar (EBNF)
 
 ```ebnf
-program     = { import | const | struct | fn } ;
+program     = { import | const | struct | fn | test } ;
 import      = "import" dotted ;
 const       = "const" ident ":" type "=" expr ;
 struct      = "struct" ident "{" { field | invariant } "}" ;
 field       = ident ":" type [ "=" expr ] ;
 invariant   = "invariant" expr ;
 fn          = "fn" ident "(" [ params ] ")" [ "->" type ] { contract } block ;
+test        = "test" string block ;
 contract    = ( "requires" | "ensures" ) expr ;
 params      = param { "," param } ;
 param       = ident ":" type ;
 
 type        = "int" | "float" | "str" | "bool" | "void" | "HttpRequest"
-            | "HttpResponse" | ident [ "<" type { "," type } ">" ] ;
+            | "HttpResponse" | "WebSocket" | "ProcessOutput" | "Regex"
+            | ident [ "<" type { "," type } ">" ] ;
 
 block       = "{" { stmt } "}" ;
 stmt        = let | assign | if | while | for | match | ret | brk | cont | expr_stmt ;
@@ -394,6 +444,6 @@ factor      = unary { ( "*" | "/" | "%" ) unary } ;
 unary       = [ "-" | "!" ] postfix ;
 postfix     = primary { "." ident [ "(" args ")" ] | "[" expr "]" | "(" args ")" | "?" } ;
 primary     = literal | ident | list | struct_lit | lambda | "(" expr ")" | if_expr ;
-lambda      = "|" [ param { "," param } ] "|" expr ;
+lambda      = ( "|" [ param { "," param } ] "|" | "||" ) ( expr | block ) ;
 if_expr     = "if" expr block "else" block ;
 ```

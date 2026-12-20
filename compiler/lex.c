@@ -17,7 +17,7 @@ static const Kw KEYWORDS[] = {
     {"requires", TK_REQUIRES}, {"ensures", TK_ENSURES},
     {"invariant", TK_INVARIANT}, {"true", TK_TRUE},   {"false", TK_FALSE},
     {"none", TK_NONE},     {"extern", TK_EXTERN},     {"as", TK_AS},
-    {NULL, TK_EOF}};
+    {"test", TK_TEST},     {NULL, TK_EOF}};
 
 void lexer_init(Lexer *lx, Arena *a, Diags *d, const char *path,
                 const char *src, size_t len, int line, int col) {
@@ -309,6 +309,7 @@ const char *tok_kind_name(TokKind k) {
         case TK_REQUIRES: return "`requires`";
         case TK_ENSURES: return "`ensures`";
         case TK_INVARIANT: return "`invariant`";
+        case TK_TEST: return "`test`";
         case TK_LPAREN: return "`(`";
         case TK_RPAREN: return "`)`";
         case TK_LBRACE: return "`{`";

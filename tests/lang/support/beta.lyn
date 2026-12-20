@@ -1,0 +1,3 @@
+fn beta_value() -> int {
+    return 2
+}

@@ -1,12 +1,12 @@
 {
   "compiler": "cc (Debian 14.2.0-19) 14.2.0",
-  "runtime_objects": 9,
+  "runtime_objects": 10,
   "generated_objects": 2,
   "samples": [
     {
       "source": "examples/exelyn_agent_cloud/src/main.lyn",
-      "generated_c_bytes": 204377,
-      "object_bytes": 170112
+      "generated_c_bytes": 204799,
+      "object_bytes": 170496
     },
     {
       "source": "tests/lang/42_closure_copy.lyn",

@@ -238,7 +238,23 @@ static Type *parse_type(P *p) {
     else if (strcmp(name, "HttpResponse") == 0 || strcmp(name, "Response") == 0)
         t = mk_type(p, TY_HTTPRESP, name, NULL, NULL);
     else if (strcmp(name, "Fn") == 0) t = mk_type(p, TY_FN, name, NULL, NULL);
-    else if (strcmp(name, "Task") == 0) t = mk_type(p, TY_TASK, name, NULL, NULL);
+    else if (strcmp(name, "Task") == 0) {
+        t = mk_type(p, TY_TASK, name, NULL, NULL);
+        if (accept(p, TK_LT)) {
+            t->a = parse_type(p);
+            expect(p, TK_GT, "`>`");
+        }
+    } else if (strcmp(name, "Mutex") == 0) {
+        expect(p, TK_LT, "`<`");
+        Type *a = parse_type(p);
+        expect(p, TK_GT, "`>`");
+        t = mk_type(p, TY_MUTEX, name, a, NULL);
+    } else if (strcmp(name, "ProcessOutput") == 0)
+        t = mk_type(p, TY_PROCESS, name, NULL, NULL);
+    else if (strcmp(name, "Regex") == 0)
+        t = mk_type(p, TY_REGEX, name, NULL, NULL);
+    else if (strcmp(name, "WebSocket") == 0)
+        t = mk_type(p, TY_WEBSOCKET, name, NULL, NULL);
     else if (strcmp(name, "Channel") == 0) {
         expect(p, TK_LT, "`<`");
         Type *a = parse_type(p);
@@ -361,15 +377,17 @@ static Expr *parse_primary(P *p) {
             expect(p, TK_PIPE, "`|`");
             e->lparams = ps;
             e->nlparams = n;
-            e->rhs = parse_expr(p);
+            if (p->cur.k == TK_LBRACE) e->lbody = parse_block(p);
+            else e->rhs = parse_expr(p);
             return e;
         }
         case TK_OR: {
-            /* || expr — zero-parameter lambda (spawn workers). */
+            /* || expr or || { ... } — zero-parameter lambda. */
             Expr *e = new_expr(p, EX_LAMBDA, line, col);
             next(p);
             e->nlparams = 0;
-            e->rhs = parse_expr(p);
+            if (p->cur.k == TK_LBRACE) e->lbody = parse_block(p);
+            else e->rhs = parse_expr(p);
             return e;
         }
         case TK_IF: {
@@ -414,6 +432,14 @@ static Expr *parse_primary(P *p) {
                 e->args = (Expr **)arena_alloc(p->a, sizeof(Expr *));
                 e->args[0] = cap;
                 e->generic = elem;
+                return e;
+            }
+            if (!strcmp(name, "spawn") && p->cur.k != TK_LPAREN) {
+                Expr *e = new_expr(p, EX_CALL, line, col);
+                e->name = "spawn";
+                e->nargs = 1;
+                e->args = (Expr **)arena_alloc(p->a, sizeof(Expr *));
+                e->args[0] = parse_expr(p);
                 return e;
             }
             if (p->allow_struct_lit && p->cur.k == TK_LBRACE && is_struct_name) {
@@ -469,7 +495,9 @@ static Expr *parse_primary(P *p) {
 static int is_module_name(const char *n) {
     return !strcmp(n, "io") || !strcmp(n, "fs") || !strcmp(n, "json") ||
            !strcmp(n, "crypto") || !strcmp(n, "db") || !strcmp(n, "http") ||
-           !strcmp(n, "ai") || !strcmp(n, "time") || !strcmp(n, "HttpServer") ||
+           !strcmp(n, "ai") || !strcmp(n, "time") || !strcmp(n, "sync") ||
+           !strcmp(n, "process") || !strcmp(n, "regex") || !strcmp(n, "log") ||
+           !strcmp(n, "server") || !strcmp(n, "HttpServer") ||
            !strcmp(n, "HttpResponse") || !strcmp(n, "std");
 }
 
@@ -891,7 +919,10 @@ static Stmt *parse_stmt(P *p) {
             }
             s->name = p->cur.s;
             next(p);
-            if (accept(p, TK_COLON)) s->ty = parse_type(p);
+            if (accept(p, TK_COLON)) {
+                s->ty = parse_type(p);
+                s->ty_explicit = 1;
+            }
             if (expect(p, TK_ASSIGN, "`=`")) s->init = parse_expr(p);
             return s;
         }
@@ -1047,7 +1078,7 @@ static void parse_import(P *p) {
 }
 
 static void parse_struct(P *p) {
-    int line = p->cur.line;
+    int line = p->cur.line, col = p->cur.col;
     next(p);
     if (p->cur.k != TK_IDENT) {
         err(p, "E1111", "syntax_error", "expected a struct name", NULL);
@@ -1056,6 +1087,8 @@ static void parse_struct(P *p) {
     StructDecl *s = (StructDecl *)arena_alloc(p->a, sizeof(StructDecl));
     s->name = p->cur.s;
     s->line = line;
+    s->col = col;
+    s->path = p->p->path;
     next(p);
     expect(p, TK_LBRACE, "`{`");
     FieldDecl *fields = NULL;
@@ -1096,7 +1129,7 @@ static void parse_struct(P *p) {
 }
 
 static void parse_const(P *p) {
-    int line = p->cur.line;
+    int line = p->cur.line, col = p->cur.col;
     next(p);
     if (p->cur.k != TK_IDENT) {
         err(p, "E1113", "syntax_error", "expected a constant name", NULL);
@@ -1105,6 +1138,8 @@ static void parse_const(P *p) {
     ConstDecl *c = (ConstDecl *)arena_alloc(p->a, sizeof(ConstDecl));
     c->name = p->cur.s;
     c->line = line;
+    c->col = col;
+    c->path = p->p->path;
     next(p);
     expect(p, TK_COLON, "`:`");
     c->ty = parse_type(p);
@@ -1126,6 +1161,7 @@ static void parse_fn(P *p) {
     f->name = p->cur.s;
     f->line = line;
     f->col = col;
+    f->path = p->p->path;
     next(p);
     expect(p, TK_LPAREN, "`(`");
     Param *params = NULL;
@@ -1185,6 +1221,29 @@ static void parse_fn(P *p) {
     p->p->fns[p->p->nfns++] = f;
 }
 
+static void parse_test(P *p) {
+    int line = p->cur.line, col = p->cur.col;
+    next(p);
+    if (p->cur.k != TK_STR && p->cur.k != TK_RAWSTR) {
+        err(p, "E1120", "syntax_error", "expected a test description string", NULL);
+        return;
+    }
+    TestDecl *t = (TestDecl *)arena_alloc(p->a, sizeof(TestDecl));
+    t->name = p->cur.s ? p->cur.s : "";
+    t->line = line;
+    t->col = col;
+    t->path = p->p->path;
+    next(p);
+    if (p->cur.k != TK_LBRACE) {
+        err(p, "E1121", "syntax_error", "expected `{` after test description", NULL);
+        return;
+    }
+    t->body = parse_block(p);
+    p->p->tests = (TestDecl **)realloc(
+        p->p->tests, sizeof(TestDecl *) * (size_t)(p->p->ntests + 1));
+    p->p->tests[p->p->ntests++] = t;
+}
+
 Program *parse_program(Arena *a, Diags *d, const char *path, const char *src,
                        size_t len) {
     P p;
@@ -1212,6 +1271,10 @@ Program *parse_program(Arena *a, Diags *d, const char *path, const char *src,
         }
         if (p.cur.k == TK_FN) {
             parse_fn(&p);
+            continue;
+        }
+        if (p.cur.k == TK_TEST) {
+            parse_test(&p);
             continue;
         }
         if (p.cur.k == TK_LET) {

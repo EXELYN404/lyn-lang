@@ -1,0 +1,20 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: empty
+// STDOUT: 7
+import std.io
+
+fn main() -> int {
+    let ch: Channel<int> = chan<int>(1)
+    match ch.try_recv() {
+        some(v) => io.println(v)
+        none() => io.println("empty")
+    }
+    ch.send(7)
+    match ch.try_recv() {
+        some(v) => io.println(v)
+        none() => io.println("empty")
+    }
+    ch.close()
+    return 0
+}

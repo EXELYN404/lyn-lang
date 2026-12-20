@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define LYN_VERSION "1.0.3"
+#define LYN_VERSION "1.1.0"
 
 /* ------------------------------------------------------------- arena ---- */
 typedef struct ArenaBlock {
@@ -99,6 +99,7 @@ typedef enum {
     TK_NONE,
     TK_EXTERN,
     TK_AS,
+    TK_TEST,
     /* punctuation */
     TK_LPAREN,
     TK_RPAREN,
@@ -182,6 +183,10 @@ typedef enum {
     TY_CHANNEL,
     TY_TASK,
     TY_FN,
+    TY_MUTEX,
+    TY_PROCESS,
+    TY_REGEX,
+    TY_WEBSOCKET,
     TY_ANY
 } TypeKind;
 
@@ -271,6 +276,7 @@ struct Expr {
     /* lambda */
     struct Param *lparams;
     int nlparams;
+    Stmt *lbody;         /* block-bodied lambda, or NULL */
     const char **caps;   /* free variable names captured by value */
     Type **cap_tys;
     int ncaps;
@@ -312,6 +318,7 @@ struct Stmt {
     /* let */
     const char *name;
     Type *ty;
+    int ty_explicit;
     int mut;
     Expr *init;
     /* assign */
@@ -358,7 +365,8 @@ typedef struct StructDecl {
     int nfields;
     Expr **invs;
     int ninvs;
-    int line;
+    int line, col;
+    const char *path;
     const char *cname; /* optional package-namespaced C symbol */
 } StructDecl;
 
@@ -374,6 +382,7 @@ typedef struct FnDecl {
     int is_extern;
     int returns_on_all_paths;
     int has_result_binding;
+    const char *path;
     const char *cname; /* optional package-namespaced C symbol */
 } FnDecl;
 
@@ -385,9 +394,17 @@ typedef struct ConstDecl {
     double fval;
     int is_const_int;
     int is_const_float;
-    int line;
+    int line, col;
+    const char *path;
     const char *cname; /* optional package-namespaced C symbol */
 } ConstDecl;
+
+typedef struct TestDecl {
+    const char *name;
+    Stmt *body;
+    int line, col;
+    const char *path;
+} TestDecl;
 
 typedef struct {
     FnDecl **fns;
@@ -396,6 +413,8 @@ typedef struct {
     int nstructs;
     ConstDecl **consts;
     int nconsts;
+    TestDecl **tests;
+    int ntests;
     Stmt **globals;
     int nglobals;
     const char **imports;
@@ -448,7 +467,12 @@ int type_is_num(Type *t);
 
 /* --------------------------------------------------------------- codegen - */
 char *gen_program(Arena *a, Program *p, Diags *d);
+char *gen_program_test(Arena *a, Program *p, Diags *d, int fuzz_iterations);
 int prove_program(Arena *a, Program *p, int ai_json);
+
+/* ---------------------------------------------------------- integration -- */
+void load_local_imports(Arena *a, Diags *d, Program *p);
+int lsp_run(void);
 
 /* ------------------------------------------------------------- formatter - */
 void fmt_program(Arena *a, Program *p, Buf *out);

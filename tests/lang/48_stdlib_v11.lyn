@@ -1,0 +1,25 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: 11
+// STDOUT: hello
+// STDOUT: true
+// STDOUT: 123
+import std.io
+import std.time
+import std.sync
+import std.process
+import std.regex
+
+fn main() -> int {
+    let now = time.now_ms()
+    if now <= 0 { return 1 }
+    let m = sync.mutex(10)
+    let total = m.with_lock(|x: int| x + 1)
+    io.println(total)
+    let out = process.run("echo", ["hello"]).unwrap()
+    io.println(out.stdout_text.trim())
+    let re = regex.compile("[0-9]+").unwrap()
+    io.println(re.is_match("abc123"))
+    io.println(re.find("abc123").unwrap())
+    return 0
+}

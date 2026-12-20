@@ -80,6 +80,23 @@ LynOpt *lyn_chan_recv(LynChannel *c) {
     return o;
 }
 
+LynOpt *lyn_chan_try_recv(LynChannel *c) {
+    if (!c) return lyn_opt_none();
+    pthread_mutex_lock(&c->mu);
+    if (c->len == 0) {
+        pthread_mutex_unlock(&c->mu);
+        return lyn_opt_none();
+    }
+    LynValue v = c->items[c->head];
+    c->head = (c->head + 1) % c->cap;
+    c->len--;
+    pthread_cond_signal(&c->not_full);
+    pthread_mutex_unlock(&c->mu);
+    LynOpt *o = lyn_opt_some(v);
+    if (v.tag == LYN_TAG_PTR && v.as.p) lyn_release_(v.as.p);
+    return o;
+}
+
 void lyn_chan_close(LynChannel *c) {
     if (!c) return;
     pthread_mutex_lock(&c->mu);
@@ -101,17 +118,13 @@ struct LynTask {
     LynRef ref;
     pthread_t thread;
     LynFn fn;
-    int64_t result;
+    LynValue result;
     int joined;
 };
 
 static void *task_main(void *arg) {
     LynTask *t = (LynTask *)arg;
-    LynValue v = t->fn.f.fn1(t->fn.env, lyn_val_void());
-    if (v.tag == LYN_TAG_INT) t->result = v.as.i;
-    else if (v.tag == LYN_TAG_BOOL) t->result = v.as.b;
-    else if (v.tag == LYN_TAG_FLOAT) t->result = (int64_t)v.as.f;
-    else if (v.tag == LYN_TAG_PTR && v.as.p) lyn_release_(v.as.p);
+    t->result = t->fn.f.fn1(t->fn.env, lyn_val_void());
     return NULL;
 }
 
@@ -119,6 +132,8 @@ static void task_drop(void *self) {
     LynTask *t = (LynTask *)self;
     if (!t->joined) pthread_join(t->thread, NULL);
     if (t->fn.env) lyn_release_(t->fn.env);
+    if (t->result.tag == LYN_TAG_PTR && t->result.as.p)
+        lyn_release_(t->result.as.p);
 }
 
 LynTask *lyn_task_spawn(LynFn f) {
@@ -140,5 +155,17 @@ int64_t lyn_task_await(LynTask *t) {
         pthread_join(t->thread, NULL);
         t->joined = 1;
     }
-    return t->result;
+    if (t->result.tag == LYN_TAG_INT) return t->result.as.i;
+    if (t->result.tag == LYN_TAG_BOOL) return t->result.as.b;
+    if (t->result.tag == LYN_TAG_FLOAT) return (int64_t)t->result.as.f;
+    return 0;
+}
+
+LynRes *lyn_task_join(LynTask *t) {
+    if (!t) return lyn_res_err_owned(lyn_str_new("task: spawn failed"));
+    if (!t->joined) {
+        pthread_join(t->thread, NULL);
+        t->joined = 1;
+    }
+    return lyn_res_ok(t->result);
 }
