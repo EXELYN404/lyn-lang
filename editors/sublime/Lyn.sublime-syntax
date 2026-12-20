@@ -19,15 +19,17 @@ contexts:
       push: string
     - match: '\b(0x[0-9A-Fa-f_]+|0b[01_]+|[0-9][0-9_]*(\.[0-9_]+)?([eE][+-]?[0-9_]+)?)\b'
       scope: constant.numeric.lyn
+    - match: '@link\b'
+      scope: entity.name.function.decorator.lyn
     - match: '\b(fn|let|mut|struct|const|import|extern|as)\b'
       scope: keyword.declaration.lyn
     - match: '\b(if|else|while|for|in|match|return|break|continue)\b'
       scope: keyword.control.lyn
     - match: '\b(requires|ensures|invariant|old|result)\b'
       scope: keyword.contract.lyn
-    - match: '\b(int|float|str|bool|void|List|Map|Option|Result|Json|Db|HttpServer|HttpRequest|HttpResponse|Request|Response)\b'
+    - match: '\b(int|float|str|bool|void|List|Map|Option|Result|Json|Db|HttpServer|HttpRequest|HttpResponse|Request|Response|cstr|ptr|Ptr)\b'
       scope: storage.type.lyn
-    - match: '\b(true|false|none|some|ok|err)\b'
+    - match: '\b(true|false|none|some|ok|err|null)\b'
       scope: constant.language.lyn
     - match: '\b[A-Z][A-Za-z0-9_]*\b'
       scope: entity.name.type.lyn

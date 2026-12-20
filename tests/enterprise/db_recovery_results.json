@@ -3,45 +3,45 @@
     {
       "name": "clean",
       "count": 100,
-      "ms": 12.611
+      "ms": 12.745
     },
     {
       "name": "garbage_tail",
       "count": 100,
-      "ms": 12.239
+      "ms": 12.269
     },
     {
       "name": "partial_tail",
       "count": 100,
-      "ms": 12.181
+      "ms": 12.207
     },
     {
       "name": "truncated_tail",
       "count": 99,
-      "ms": 12.676
+      "ms": 11.994
     },
     {
       "name": "corrupt_middle",
       "count": 2,
-      "ms": 11.691
+      "ms": 10.794
     },
     {
       "name": "empty",
       "count": 0,
-      "ms": 10.81
+      "ms": 10.015
     },
     {
       "name": "invalid_records",
       "count": 0,
-      "ms": 10.544
+      "ms": 10.172
     },
     {
       "name": "sigkill_mid_write",
-      "count": 470,
-      "ms": 17.612
+      "count": 523,
+      "ms": 18.501
     }
   ],
-  "max_ms": 119.541,
+  "max_ms": 107.726,
   "failures": 0,
   "pass": true
 }

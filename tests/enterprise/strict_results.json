@@ -5,12 +5,12 @@
   "samples": [
     {
       "source": "examples/exelyn_agent_cloud/src/main.lyn",
-      "generated_c_bytes": 204799,
+      "generated_c_bytes": 207491,
       "object_bytes": 170496
     },
     {
       "source": "tests/lang/42_closure_copy.lyn",
-      "generated_c_bytes": 2471,
+      "generated_c_bytes": 2497,
       "object_bytes": 2736
     }
   ],

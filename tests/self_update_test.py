@@ -20,7 +20,7 @@ ASSET = "lyn-linux-x86_64.tar.gz"
 
 class ReleaseState:
     def __init__(self):
-        self.latest = "v1.1.0"
+        self.latest = "v1.2.0"
         self.tarball = b""
         self.checksum = ""
         self.bad_checksum = False

@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define LYN_VERSION "1.1.0"
+#define LYN_VERSION "1.2.0"
 
 /* ------------------------------------------------------------- arena ---- */
 typedef struct ArenaBlock {
@@ -98,6 +98,7 @@ typedef enum {
     TK_FALSE,
     TK_NONE,
     TK_EXTERN,
+    TK_NULL,
     TK_AS,
     TK_TEST,
     /* punctuation */
@@ -187,6 +188,9 @@ typedef enum {
     TY_PROCESS,
     TY_REGEX,
     TY_WEBSOCKET,
+    TY_CSTR,
+    TY_PTR,
+    TY_NULL,
     TY_ANY
 } TypeKind;
 
@@ -230,6 +234,7 @@ enum ExprKind {
     EX_FLOAT,
     EX_BOOL,
     EX_STR,
+    EX_NULL,
     EX_INTERP,
     EX_IDENT,
     EX_BINARY,
@@ -419,6 +424,8 @@ typedef struct {
     int nglobals;
     const char **imports;
     int nimports;
+    const char **links;
+    int nlinks;
     const char *path;
     const char *pkg_prefix; /* set for content-addressed package modules */
 } Program;

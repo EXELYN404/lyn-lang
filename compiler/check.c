@@ -39,7 +39,8 @@ int type_eq(Type *a, Type *b) {
         case TY_RESULT:
         case TY_CHANNEL:
         case TY_TASK:
-        case TY_MUTEX: return !a->a || !b->a || type_eq(a->a, b->a);
+        case TY_MUTEX:
+        case TY_PTR: return !a->a || !b->a || type_eq(a->a, b->a);
         case TY_MAP: return type_eq(a->a, b->a) && type_eq(a->b, b->b);
         case TY_STRUCT:
             if (a->st && b->st) return a->st == b->st;
@@ -111,6 +112,9 @@ const char *type_name(Type *t) {
         case TY_PROCESS: return "ProcessOutput";
         case TY_REGEX: return "Regex";
         case TY_WEBSOCKET: return "WebSocket";
+        case TY_CSTR: return "cstr";
+        case TY_PTR: return t->a ? "Ptr" : "ptr";
+        case TY_NULL: return "null";
         case TY_ANY: return "any";
         default: return t->name ? t->name : "?";
     }
@@ -133,6 +137,9 @@ static const char *type_repr(Ck *c, Type *t) {
         case TY_MUTEX:
             return t->a ? arena_printf(c->a, "Mutex<%s>", type_repr(c, t->a))
                         : "Mutex";
+        case TY_PTR:
+            return t->a ? arena_printf(c->a, "Ptr<%s>", type_repr(c, t->a))
+                        : "ptr";
         default: return type_name(t);
     }
 }
@@ -235,6 +242,7 @@ static Type *chk_type(Ck *c, Type *t, int line, int col) {
             t->a = chk_type(c, t->a, line, col);
             return t;
         case TY_TASK:
+        case TY_PTR:
             if (t->a) t->a = chk_type(c, t->a, line, col);
             return t;
         case TY_MAP:
@@ -261,6 +269,13 @@ static int assignable(Type *dst, Type *src) {
     if (dst->kind == TY_ANY || src->kind == TY_ANY) return 1;
     if (type_eq(dst, src)) return 1;
     if (dst->kind == TY_FLOAT && src->kind == TY_INT) return 1;
+    if (src->kind == TY_NULL &&
+        (dst->kind == TY_CSTR || dst->kind == TY_PTR || dst->kind == TY_STRUCT ||
+         dst->kind == TY_ANY))
+        return 1;
+    if (dst->kind == TY_CSTR && src->kind == TY_STR) return 1;
+    if (dst->kind == TY_STR && src->kind == TY_CSTR) return 1;
+    if (dst->kind == TY_PTR && src->kind == TY_PTR) return 1;
     return 0;
 }
 
@@ -1270,6 +1285,7 @@ static Type *chk_expr(Ck *c, Expr *e) {
             t = chk_str_expr(c, e);
             e->owned = 1;
             break;
+        case EX_NULL: t = ty_new(c->a, TY_NULL); break;
         case EX_IDENT: {
             Var *v = scope_lookup(c->scope, e->name);
             if (v) {

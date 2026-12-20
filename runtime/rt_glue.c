@@ -25,26 +25,6 @@ LynOpt *lyn_io_read_line(void) {
     return o;
 }
 
-LynList *lyn_io_args(void) {
-    LynList *l = lyn_list_new(LYN_TAG_PTR);
-    int64_t n = lyn_rt_argc();
-    for (int64_t i = 0; i < n; i++) {
-        LynStr *s = lyn_str_new(lyn_rt_argv(i));
-        lyn_list_push(l, lyn_val_ptr(s));
-        lyn_release_(s);
-    }
-    return l;
-}
-
-LynOpt *lyn_io_env(LynStr *key) {
-    const char *v = lyn_rt_env(key ? key->data : "");
-    if (!v) return lyn_opt_none();
-    LynStr *s = lyn_str_new(v);
-    LynOpt *o = lyn_opt_some(lyn_val_ptr(s));
-    lyn_release_(s);
-    return o;
-}
-
 /* ------------------------------------------------------------------ fs --- */
 static LynRes *res_str_ok(LynStr *s) {
     LynRes *r = lyn_res_ok(lyn_val_ptr(s));

@@ -1,0 +1,16 @@
+import std.io
+
+fn add(a: int, b: int) -> int
+    requires a >= 0
+    requires b >= 0
+    ensures result == a + b
+{
+    return a + b
+}
+
+fn main() -> int
+{
+    let n = add(20, 22)
+    io.println("wasm says {n}")
+    return 0
+}

@@ -129,6 +129,7 @@ struct LynStr {
 };
 
 LynStr *lyn_str_new(const char *s);
+LynStr *lyn_cstr_to_str(const char *s);
 LynStr *lyn_str_newn(const char *s, size_t n);
 LynStr *lyn_str_new_parts(const char *const *parts, int n);
 LynStr *lyn_str_empty(void);

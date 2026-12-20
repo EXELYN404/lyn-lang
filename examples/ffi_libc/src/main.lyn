@@ -1,0 +1,46 @@
+@link("m")
+@link("c")
+
+extern "C" fn strlen(s: cstr) -> int
+    requires s != null
+    ensures result >= 0
+
+
+extern "C" fn strcmp(a: cstr, b: cstr) -> int
+    requires a != null
+    requires b != null
+
+
+extern "C" fn getenv(name: cstr) -> cstr
+    requires name != null
+
+
+extern "C" fn cos(x: float) -> float
+
+
+extern "C" fn calloc(n: int, size: int) -> Ptr<void>
+    requires n > 0
+    ensures result != null
+
+
+extern "C" fn free(p: Ptr<void>)
+
+
+fn main() -> int
+{
+    let text = "lyn ffi"
+    let n: int = strlen(text)
+    io.println("strlen={n}")
+    let cmp: int = strcmp("a", "b")
+    io.println("strcmp={cmp}")
+    let home: cstr = getenv("HOME")
+    if home != null {
+        let path: str = home
+        io.println("home_present={path.len() > 0}")
+    }
+    io.println("cos0={cos(0.0)}")
+    let buf: Ptr<void> = calloc(1, 8)
+    io.println("ptr_alloc={buf != null}")
+    free(buf)
+    return 0
+}

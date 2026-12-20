@@ -21,8 +21,9 @@ static void usage(void) {
            LYN_VERSION);
     printf("usage:\n");
     printf("  lyn init <project>            scaffold lyn.toml, src/main.lyn, src/util.lyn, AGENTS.md\n");
-    printf("  lyn run <file.lyn> [-- args]  compile and execute\n");
+    printf("  lyn run <file.lyn> [--target wasm32-wasi] [-- args]  compile and execute\n");
     printf("  lyn build <file.lyn> [-o out] [--release] [--asan] [--ubsan] [--prove] [--test]\n");
+    printf("                            [--target wasm32-wasi] [--emit-c out.c]\n");
     printf("  lyn test [path] [--fuzz N] [--asan] [--ai-json]\n");
     printf("  lyn verify <file.lyn> [--ai-json] [--prove]\n");
     printf("  lyn fmt <file.lyn> [--check]  deterministic formatter\n");
@@ -41,6 +42,21 @@ static char g_home_src[32];
 static char g_runtime_dir[PATH_MAX];
 static char g_std_dir[PATH_MAX];
 static int g_offline = 0;
+static const char *g_target = "native";
+static const char *g_emit_c = NULL;
+
+static int target_is_wasm(void) {
+    return !strcmp(g_target, "wasm32-wasi") || !strcmp(g_target, "wasm32-wasi-preview1") ||
+           !strcmp(g_target, "wasm32") || !strcmp(g_target, "wasi");
+}
+
+static int target_valid(void) {
+    return !strcmp(g_target, "native") || target_is_wasm();
+}
+
+static int wasm_runtime_source(const char *name) {
+    return !strcmp(name, "rt_core.c") || !strcmp(name, "rt_json.c");
+}
 static int g_prove = 0;
 static const char *pkg_root(void);
 static int pkg_resolve(const char *name, char *out, size_t cap);
@@ -77,6 +93,13 @@ static int exe_path(char *out, size_t cap) {
 #endif
 }
 
+static int home_has_payload(const char *dir) {
+    char runtime[PATH_MAX], stdlib[PATH_MAX];
+    snprintf(runtime, sizeof runtime, "%s/runtime", dir);
+    snprintf(stdlib, sizeof stdlib, "%s/std", dir);
+    return is_dir(runtime) || is_dir(stdlib);
+}
+
 static void resolve_lyn_home(void) {
     g_home[0] = g_home_src[0] = 0;
     const char *env = getenv("LYN_HOME");
@@ -92,16 +115,17 @@ static void resolve_lyn_home(void) {
             if (slash) *slash = 0;
             char cand[PATH_MAX + 32];
             snprintf(cand, sizeof cand, "%s/../share/lyn", dir);
-            if (is_dir(cand)) {
+            if (is_dir(cand) && home_has_payload(cand)) {
                 if (!realpath(cand, g_home))
                     copy_path(g_home, sizeof g_home, cand);
                 snprintf(g_home_src, sizeof g_home_src, "executable");
-            } else if (is_dir(dir)) {
+            } else if (is_dir(dir) && home_has_payload(dir)) {
                 snprintf(g_home, sizeof g_home, "%s", dir);
                 snprintf(g_home_src, sizeof g_home_src, "executable");
             }
         }
-        if (!g_home[0] && is_dir("/usr/local/share/lyn")) {
+        if (!g_home[0] && is_dir("/usr/local/share/lyn") &&
+            home_has_payload("/usr/local/share/lyn")) {
             snprintf(g_home, sizeof g_home, "/usr/local/share/lyn");
             snprintf(g_home_src, sizeof g_home_src, "system");
         }
@@ -231,6 +255,7 @@ static int build_runtime_objects(const char *dir, const char *srcdir, const char
         const char *name = lyn_rt_names[i];
         size_t n = strlen(name);
         if (n < 3 || strcmp(name + n - 2, ".c") != 0) continue;
+        if (target_is_wasm() && !wasm_runtime_source(name)) continue;
         char src[PATH_MAX * 2], obj[PATH_MAX * 2];
         if (srcdir && *srcdir)
             snprintf(src, sizeof src, "%s/%s", srcdir, name);
@@ -239,17 +264,25 @@ static int build_runtime_objects(const char *dir, const char *srcdir, const char
         char base[256];
         snprintf(base, sizeof base, "%s", name);
         base[strlen(base) - 2] = 0;
-        snprintf(obj, sizeof obj, "%s/%s%s.o", dir, base,
+        snprintf(obj, sizeof obj, "%s/%s%s%s.o", dir, base,
+                 target_is_wasm() ? "-wasm" : "",
                  asan && ubsan ? "-asan-ubsan" : asan ? "-asan" : ubsan ? "-ubsan" : "");
         struct stat st;
         if (stat(obj, &st) != 0) {
             const char *san = asan && ubsan ? " -fsanitize=address,undefined -g"
                               : asan ? " -fsanitize=address -g"
                               : ubsan ? " -fsanitize=undefined -g" : "";
-            snprintf(cmd, sizeof cmd,
-                     "%s -std=c11 -D_GNU_SOURCE -O2 -w%s -I %s "
-                     "-I /usr/include/x86_64-linux-gnu -c %s -o %s",
-                     cc, san, dir, src, obj);
+            if (target_is_wasm())
+                snprintf(cmd, sizeof cmd,
+                         "%s --target=wasm32-wasi -std=c11 -D_GNU_SOURCE -O2 -w "
+                         "-D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS "
+                         "-I %s -c %s -o %s",
+                         cc, dir, src, obj);
+            else
+                snprintf(cmd, sizeof cmd,
+                         "%s -std=c11 -D_GNU_SOURCE -O2 -w%s -I %s "
+                         "-I /usr/include/x86_64-linux-gnu -c %s -o %s",
+                         cc, san, dir, src, obj);
             if (getenv("LYN_DEBUG")) fprintf(stderr, "lyn: %s\n", cmd);
             if (run_cmd((char *const[]){"/bin/sh", "-c", cmd, NULL}) != 0) return -1;
         }
@@ -415,6 +448,16 @@ static void merge_program(Arena *a, Diags *d, Program *dst, Program *src) {
             dst->tests[dst->ntests++] = t;
         }
     }
+    for (int i = 0; i < src->nlinks; i++) {
+        int found = 0;
+        for (int j = 0; j < dst->nlinks; j++)
+            if (!strcmp(dst->links[j], src->links[i])) { found = 1; break; }
+        if (!found) {
+            dst->links = (const char **)realloc(
+                dst->links, sizeof(char *) * (size_t)(dst->nlinks + 1));
+            dst->links[dst->nlinks++] = src->links[i];
+        }
+    }
     for (int i = 0; i < src->nimports; i++) {
         int found = 0;
         for (int j = 0; j < dst->nimports; j++)
@@ -499,6 +542,7 @@ static void free_program_arrays(Program *p) {
     free(p->tests);
     free(p->globals);
     free(p->imports);
+    free(p->links);
     p->fns = NULL;
     p->structs = NULL;
     p->consts = NULL;
@@ -506,7 +550,7 @@ static void free_program_arrays(Program *p) {
     p->globals = NULL;
     p->imports = NULL;
     p->nfns = p->nstructs = p->nconsts = p->ntests = 0;
-    p->nglobals = p->nimports = 0;
+    p->nglobals = p->nimports = p->nlinks = 0;
 }
 
 void load_local_imports(Arena *a, Diags *d, Program *prog) {
@@ -583,9 +627,23 @@ static int cmd_verify(const char *path, int ai_json, int prove) {
 
 static int cmd_build_mode(const char *path, const char *outpath, int release,
                           int asan, int ubsan, int test_mode, int fuzz_iterations) {
+    if (!target_valid()) {
+        fprintf(stderr, "lyn: unknown target `%s` (expected native or wasm32-wasi)\n", g_target);
+        return 1;
+    }
     if (g_offline && pkg_verify_offline() != 0) return 1;
     Compile c;
     int rc = compile_file_mode(path, &c, 1, 1, test_mode, fuzz_iterations);
+    if (rc == 0 && target_is_wasm()) {
+        for (int i = 0; i < c.prog->nfns; i++) {
+            if (c.prog->fns[i]->is_extern) {
+                fprintf(stderr,
+                        "lyn: C FFI is native-only; `%s` cannot be used with %s\n",
+                        c.prog->fns[i]->name, g_target);
+                return 1;
+            }
+        }
+    }
     if (rc == 0 && g_prove && !test_mode) {
         int prc = prove_program(&c.arena, c.prog, 0);
         if (prc != 0) return prc;
@@ -604,6 +662,13 @@ static int cmd_build_mode(const char *path, const char *outpath, int release,
                 "  hint: add `fn main() -> int { return 0 }`\n");
         return 2;
     }
+    if (g_emit_c) {
+        if (write_file(g_emit_c, c.c_code, strlen(c.c_code)) != 0) {
+            fprintf(stderr, "lyn: cannot write %s\n", g_emit_c);
+            return 1;
+        }
+        return 0;
+    }
     char rt_dir[1024];
     snprintf(rt_dir, sizeof rt_dir, "%s/rt-%016llx", cache_root(),
              (unsigned long long)rt_hash());
@@ -621,7 +686,14 @@ static int cmd_build_mode(const char *path, const char *outpath, int release,
     }
     char ccbuf[PATH_MAX];
     const char *cc = getenv("LYN_CC");
-    if (!cc || !*cc) cc = detect_cc(ccbuf, sizeof ccbuf) ? ccbuf : "cc";
+    if (!cc || !*cc) {
+        if (target_is_wasm() && find_in_path("clang", ccbuf, sizeof ccbuf)) cc = ccbuf;
+        else cc = detect_cc(ccbuf, sizeof ccbuf) ? ccbuf : "cc";
+    }
+    if (target_is_wasm() && strstr(cc, "clang") == NULL) {
+        fprintf(stderr, "lyn: target %s requires clang with wasi-libc\n", g_target);
+        return 1;
+    }
     char objs[4096];
     if (build_runtime_objects(rt_dir, srcdir, cc, asan, ubsan, objs, sizeof objs) != 0) {
         fprintf(stderr, "lyn: runtime compilation failed\n");
@@ -639,11 +711,29 @@ static int cmd_build_mode(const char *path, const char *outpath, int release,
                       : asan ? "-fsanitize=address -g "
                       : ubsan ? "-fsanitize=undefined -g " : "";
     const char *curl_libs = curl_available() ? " -lcurl -lssl -lcrypto" : "";
-    snprintf(cmd, sizeof cmd, "%s -std=c11 -D_GNU_SOURCE %s%s -I %s %s%s %s %s -o %s "
-                              "-lpthread -lm%s",
-             cc, release ? "-O2 -s " : "-O1 -g ", san,
-             rt_dir, srcdir ? "-I " : "", srcdir ? srcdir : "", cpath, objs, out,
-             curl_libs);
+    Buf ffi_libs;
+    buf_init(&ffi_libs);
+    for (int i = 0; i < c.prog->nlinks; i++) {
+        const char *l = c.prog->links[i];
+        if (!l || !*l) continue;
+        if (l[0] == '-') buf_printf(&ffi_libs, " %s", l);
+        else buf_printf(&ffi_libs, " -l%s", l);
+    }
+    if (target_is_wasm()) {
+        snprintf(cmd, sizeof cmd,
+                 "%s --target=wasm32-wasi -O2 -s -Wl,--export=_start "
+                 "-Wl,--export=__main_void -I %s %s%s %s %s -o %s -lm "
+                 "-lwasi-emulated-signal -lwasi-emulated-process-clocks%s",
+                 cc, rt_dir, srcdir ? "-I " : "", srcdir ? srcdir : "", cpath,
+                 objs, out, ffi_libs.data ? ffi_libs.data : "");
+    } else {
+        snprintf(cmd, sizeof cmd, "%s -std=c11 -D_GNU_SOURCE %s%s -I %s %s%s %s %s -o %s "
+                                  "-lpthread -lm%s%s",
+                 cc, release ? "-O2 -s " : "-O1 -g ", san,
+                 rt_dir, srcdir ? "-I " : "", srcdir ? srcdir : "", cpath, objs, out,
+                 curl_libs, ffi_libs.data ? ffi_libs.data : "");
+    }
+    buf_free(&ffi_libs);
     if (getenv("LYN_DEBUG")) fprintf(stderr, "lyn link: %s\n", cmd);
     int brc = run_cmd((char *const[]){"/bin/sh", "-c", cmd, NULL});
     if (getenv("LYN_KEEP_C")) fprintf(stderr, "lyn: generated C kept at %s\n", cpath);
@@ -660,7 +750,79 @@ static int cmd_build(const char *path, const char *outpath, int release, int asa
     return cmd_build_mode(path, outpath, release, asan, ubsan, 0, 0);
 }
 
+static int run_wasm_node(const char *wasm, int argc, char **argv) {
+    const char *node = NULL;
+    char nodebuf[PATH_MAX];
+    if (find_in_path("node", nodebuf, sizeof nodebuf)) node = nodebuf;
+    if (!node) {
+        fprintf(stderr, "lyn: wasm target needs `wasmtime` or `node` to run\n");
+        return 1;
+    }
+    char script[PATH_MAX];
+    snprintf(script, sizeof script, "%s/lyn-wasi-%d.js", cache_root(), (int)getpid());
+    const char *js =
+        "const {WASI}=require('wasi');const fs=require('fs');\n"
+        "const wasi=new WASI({version:'preview1',args:['lyn',...process.argv.slice(3)],env:process.env,preopens:{'/':'/'}});\n"
+        "const bytes=fs.readFileSync(process.argv[2]);\n"
+        "const inst=new WebAssembly.Instance(new WebAssembly.Module(bytes),{wasi_snapshot_preview1:wasi.wasiImport});\n"
+        "process.exitCode=wasi.start(inst)||0;\n";
+    if (write_file(script, js, strlen(js)) != 0) return 1;
+    char **args = (char **)calloc((size_t)argc + 5, sizeof(char *));
+    if (!args) return 1;
+    args[0] = (char *)node;
+    args[1] = (char *)"--no-warnings";
+    args[2] = script;
+    args[3] = (char *)wasm;
+    for (int i = 0; i < argc; i++) args[i + 4] = argv[i];
+    pid_t pid = fork();
+    if (pid == 0) {
+        execv(node, args);
+        _exit(127);
+    }
+    int status = 0;
+    waitpid(pid, &status, 0);
+    free(args);
+    remove(script);
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    return 1;
+}
+
+static int run_wasm_file(const char *path, int argc, char **argv, int asan, int ubsan) {
+    char out[PATH_MAX];
+    snprintf(out, sizeof out, "%s/lyn-run-%d.wasm", cache_root(), (int)getpid());
+    int rc = cmd_build(path, out, 0, asan, ubsan);
+    if (rc != 0) return rc;
+    char wt[PATH_MAX];
+    if (find_in_path("wasmtime", wt, sizeof wt)) {
+        char **args = (char **)calloc((size_t)argc + 3, sizeof(char *));
+        if (!args) return 1;
+        args[0] = wt;
+        args[1] = (char *)"--dir=.";
+        args[2] = out;
+        for (int i = 0; i < argc; i++) args[i + 3] = argv[i];
+        pid_t pid = fork();
+        if (pid == 0) {
+            execv(wt, args);
+            _exit(127);
+        }
+        int status = 0;
+        waitpid(pid, &status, 0);
+        free(args);
+        remove(out);
+        if (WIFEXITED(status)) return WEXITSTATUS(status);
+        return 1;
+    }
+    rc = run_wasm_node(out, argc, argv);
+    remove(out);
+    return rc;
+}
+
 static int cmd_run(const char *path, int argc, char **argv, int asan, int ubsan) {
+    if (!target_valid()) {
+        fprintf(stderr, "lyn: unknown target `%s` (expected native or wasm32-wasi)\n", g_target);
+        return 1;
+    }
+    if (target_is_wasm()) return run_wasm_file(path, argc, argv, asan, ubsan);
     char out[1024];
     snprintf(out, sizeof out, "%s/lyn-run-%d", cache_root(), (int)getpid());
     char dir[1024];
@@ -795,7 +957,8 @@ static const char *INIT_AGENTS_A =
     "## Rules an agent must not break\n"
     "\n"
     "* Types: `int` `float` `str` `bool` `void` `List<T>` `Map<K,V>` `Option<T>`\n"
-    "  `Result<T>` and structs. No implicit conversion except int -> float.\n"
+    "  `Result<T>`, structs, and FFI `cstr` `ptr` `null`. No implicit conversion\n"
+    "  except int -> float and str -> cstr at a foreign call.\n"
     "* `let` is immutable; use `let mut` to assign. Fields and indexes are\n"
     "  assignable through any binding.\n"
     "* Strings are immutable and interpolate with `{expr}`; a literal brace is\n"
@@ -864,6 +1027,24 @@ static const char *INIT_AGENTS_B =
     "cache whose tree hash no longer matches the lock. Import a package by name:\n"
     "`import my_package`.\n"
     "\n"
+    "## C FFI and WebAssembly\n"
+    "\n"
+    "Declare C symbols with `@link(\"lib\")` and `extern \"C\" fn`; no glue C file\n"
+    "is needed. `cstr` is a borrowed NUL-terminated string, `ptr` is an opaque\n"
+    "pointer, and `null` is a literal. Contracts run before the foreign call.\n"
+    "\n"
+    "```lyn\n"
+    "@link(\"c\")\n"
+    "extern \"C\" fn strlen(s: cstr) -> int\n"
+    "    requires s != null\n"
+    "    ensures result >= 0\n"
+    "```\n"
+    "\n"
+    "`lyn build src/main.lyn --target wasm32-wasi -o app.wasm` emits a WASI\n"
+    "command module. The portable core runtime includes ARC, strings, lists,\n"
+    "maps, JSON, contracts, printing, args and env; HTTP and database stay\n"
+    "native. `--emit-c out.c` writes generated C99 for inspection.\n"
+    "\n"
     "## Proofs\n"
     "\n"
     "`lyn verify src/main.lyn --prove` translates integer/boolean `requires`,\n"
@@ -927,10 +1108,11 @@ static int cmd_doc(int ai) {
     printf("LYN %s — %s reference\n\n", LYN_VERSION,
            ai ? "token-efficient AI agent" : "compact");
     printf("TYPES      int float str bool void List<T> Map<K,V> Option<T> Result<T> Json Db\n");
-    printf("           Channel<T> Task HttpServer HttpRequest HttpResponse + structs\n");
+    printf("           Channel<T> Task HttpServer HttpRequest HttpResponse cstr ptr null + structs\n");
     printf("DECL       import std.io | import util | const N: int = 1\n");
     printf("           struct S { f: T = default  invariant expr }\n");
     printf("           fn f(a: T) -> U requires C ensures C { ... }\n");
+    printf("           @link(\"m\") extern \"C\" fn libc_fn(s: cstr) -> int requires s != null\n");
     printf("           test \"name\" { assert(c)  assert_eq(a, b) }\n");
     printf("STMT       let x = e | let mut x: T = e | x = e | x += e | if/else | while |\n");
     printf("           for v in list | for i in 0..n | match e { p => {..} } | return | break | continue\n");
@@ -942,6 +1124,8 @@ static int cmd_doc(int ai) {
     printf("           let bonus = 7  map(xs, |x: int| x + bonus)\n");
     printf("           block body: |x: int| { let y = x + 1  return y }\n");
     printf("           route handlers: srv.get(\"/x\", |req: Request| http.text(200, \"ok\"))\n");
+    printf("FFI        @link(\"m\") extern \"C\" fn cos(x: float) -> float\n");
+    printf("           cstr/ptr/null; str->cstr at calls; cstr->str on return; requires checked first\n");
     printf("MODULES    import util -> util.lyn beside the file (or src/util.lyn, app.util)\n");
     printf("           declarations merge into one namespace; duplicate names -> E3009\n");
     printf("CONTRACT   requires (caller)  ensures (callee, binds result)  old(x)  invariant\n");
@@ -949,7 +1133,10 @@ static int cmd_doc(int ai) {
     printf("            close() len() is_empty(); spawn(lambda)->Task; await(task)->int\n");
     printf("            Task.join()->Result<T>; Mutex<T> lock/unlock/with_lock\n");
     printf("RATE       srv.rate_limit(prefix, max_requests, window_sec) -> 429 + Retry-After\n");
-    printf("CLI        lyn init P | lyn run F | lyn build F -o B --release [--offline]\n");
+    printf("TARGETS    native (default) | wasm32-wasi (clang + wasi-libc; core runtime)\n");
+    printf("CLI        lyn init P | lyn run F [--target wasm32-wasi]\n");
+    printf("           lyn build F -o B --release [--offline] [--target wasm32-wasi]\n");
+    printf("           lyn build F --emit-c out.c  (inspect generated C99)\n");
     printf("           lyn build F --test [--fuzz N] | lyn test [path] [--fuzz N] [--asan]\n");
     printf("           lyn verify F --ai-json [--prove] | lyn add URL[@tag] | lyn fetch\n");
     printf("           lyn update [--check] [--version TAG] | lyn upgrade\n");
@@ -1067,6 +1254,18 @@ static int cmd_doctor(void) {
     char z3[PATH_MAX];
     int have_z3 = find_in_path("z3", z3, sizeof z3);
     printf("  Z3 SMT solver    : %s\n", have_z3 ? z3 : "unavailable (--prove falls back)");
+    char clang[PATH_MAX];
+    int have_clang = find_in_path("clang", clang, sizeof clang);
+    int have_wasi = access("/usr/include/wasm32-wasi/stdio.h", R_OK) == 0 ||
+                    access("/usr/share/wasi-sysroot/include/stdio.h", R_OK) == 0;
+    char wasmld[PATH_MAX];
+    int have_wasmld = find_in_path("wasm-ld", wasmld, sizeof wasmld) ||
+                      find_in_path("wasm-ld-19", wasmld, sizeof wasmld) ||
+                      find_in_path("wasm-ld-18", wasmld, sizeof wasmld);
+    printf("  WebAssembly      : %s\n",
+           have_clang && have_wasi && have_wasmld ? "ready (wasm32-wasi)" :
+           have_clang && have_wasi ? "wasi-libc found, wasm-ld missing" :
+           have_clang ? "clang found, wasi-libc missing" : "unavailable");
     printf("  status           : %s\n",
            have ? (asan && curl_available() && have_z3 ? "ready" : "ready (optional tooling missing)")
                 : "not ready");
@@ -2193,6 +2392,8 @@ int main(int argc, char **argv) {
             else if (!strcmp(argv[i], "--ubsan")) ubsan = 1;
             else if (!strcmp(argv[i], "--offline")) g_offline = 1;
             else if (!strcmp(argv[i], "--prove")) g_prove = 1;
+            else if (!strcmp(argv[i], "--target") && i + 1 < argc) g_target = argv[++i];
+            else if (!strcmp(argv[i], "--emit-c") && i + 1 < argc) g_emit_c = argv[++i];
             else if (!strcmp(argv[i], "--test")) {
                 int fuzz = 0;
                 if (i + 1 < argc && !strcmp(argv[i + 1], "--fuzz") && i + 2 < argc) {
@@ -2219,6 +2420,7 @@ int main(int argc, char **argv) {
             if (!strcmp(argv[i], "--asan")) asan = 1;
             else if (!strcmp(argv[i], "--ubsan")) ubsan = 1;
             else if (!strcmp(argv[i], "--prove")) g_prove = 1;
+            else if (!strcmp(argv[i], "--target") && i + 1 < argc) g_target = argv[++i];
         }
         int nargs = sep < argc ? argc - sep - 1 : 0;
         char **args = sep < argc ? &argv[sep + 1] : NULL;

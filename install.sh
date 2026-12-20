@@ -1,7 +1,7 @@
 #!/bin/sh
 # Copyright 2026 Exelyn-Research. Apache-2.0.
 # Lyn installer for a local checkout, an extracted release tarball, or:
-#   curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.1.0/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.2.0/install.sh | sh
 set -eu
 
 REPO="${LYN_REPO:-Exelyn-Research/lyn-lang}"
@@ -60,7 +60,7 @@ resolve_tag() {
             return 0
         fi
     fi
-    printf 'v1.1.0\n'
+    printf 'v1.2.0\n'
 }
 
 script_dir=$(CDPATH= cd "$(dirname "$0")" 2>/dev/null && pwd || pwd)

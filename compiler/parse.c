@@ -215,7 +215,7 @@ static Type *parse_type(P *p) {
         p->type_depth--;
         return mk_type(p, TY_ERR, "?", NULL, NULL);
     }
-    if (p->cur.k != TK_IDENT) {
+    if (p->cur.k != TK_IDENT && p->cur.k != TK_NULL) {
         err(p, "E1103", "syntax_error", "expected a type name", NULL);
         p->type_depth--;
         return mk_type(p, TY_ERR, "?", NULL, NULL);
@@ -229,6 +229,16 @@ static Type *parse_type(P *p) {
     else if (strcmp(name, "str") == 0) t = mk_type(p, TY_STR, name, NULL, NULL);
     else if (strcmp(name, "bool") == 0) t = mk_type(p, TY_BOOL, name, NULL, NULL);
     else if (strcmp(name, "void") == 0) t = mk_type(p, TY_VOID, name, NULL, NULL);
+    else if (strcmp(name, "cstr") == 0) t = mk_type(p, TY_CSTR, name, NULL, NULL);
+    else if (strcmp(name, "null") == 0) t = mk_type(p, TY_NULL, name, NULL, NULL);
+    else if (strcmp(name, "ptr") == 0 || strcmp(name, "Ptr") == 0) {
+        Type *a = NULL;
+        if (accept(p, TK_LT)) {
+            a = parse_type(p);
+            expect(p, TK_GT, "`>`");
+        }
+        t = mk_type(p, TY_PTR, name, a, NULL);
+    }
     else if (strcmp(name, "Json") == 0) t = mk_type(p, TY_JSON, name, NULL, NULL);
     else if (strcmp(name, "Db") == 0) t = mk_type(p, TY_DB, name, NULL, NULL);
     else if (strcmp(name, "HttpServer") == 0)
@@ -285,6 +295,8 @@ static Type *parse_type(P *p) {
     } else {
         t = mk_type(p, TY_STRUCT, name, NULL, NULL);
     }
+    while (accept(p, TK_STAR))
+        t = mk_type(p, TY_PTR, "Ptr", t, NULL);
     (void)line;
     (void)col;
     p->type_depth--;
@@ -472,6 +484,11 @@ static Expr *parse_primary(P *p) {
             }
             Expr *e = new_expr(p, EX_IDENT, line, col);
             e->name = name;
+            return e;
+        }
+        case TK_NULL: {
+            Expr *e = new_expr(p, EX_NULL, line, col);
+            next(p);
             return e;
         }
         case TK_NONE: {
@@ -1150,7 +1167,7 @@ static void parse_const(P *p) {
     p->p->consts[p->p->nconsts++] = c;
 }
 
-static void parse_fn(P *p) {
+static void parse_fn(P *p, int is_extern) {
     int line = p->cur.line, col = p->cur.col;
     next(p);
     if (p->cur.k != TK_IDENT) {
@@ -1211,9 +1228,13 @@ static void parse_fn(P *p) {
     f->nreqs = nreq;
     f->ens = ens;
     f->nens = nens;
+    f->is_extern = is_extern;
 
-    if (p->cur.k == TK_LBRACE) f->body = parse_block(p);
-    else if (accept(p, TK_SEMI)) f->is_extern = 1;
+    if (p->cur.k == TK_LBRACE && !is_extern) f->body = parse_block(p);
+    else if (is_extern) {
+        f->is_extern = 1;
+        accept(p, TK_SEMI);
+    } else if (accept(p, TK_SEMI)) f->is_extern = 1;
     else err(p, "E1116", "syntax_error", "expected a function body", NULL);
 
     p->p->fns = (FnDecl **)realloc(p->p->fns,
@@ -1270,7 +1291,39 @@ Program *parse_program(Arena *a, Diags *d, const char *path, const char *src,
             continue;
         }
         if (p.cur.k == TK_FN) {
-            parse_fn(&p);
+            parse_fn(&p, 0);
+            continue;
+        }
+        if (p.cur.k == TK_EXTERN) {
+            next(&p);
+            if (p.cur.k == TK_STR && p.cur.s && strcmp(p.cur.s, "C") == 0) next(&p);
+            else err(&p, "E1122", "syntax_error",
+                     "expected `\"C\"` after `extern`", NULL);
+            if (p.cur.k != TK_FN) {
+                err(&p, "E1123", "syntax_error", "expected `fn` after `extern`", NULL);
+                continue;
+            }
+            parse_fn(&p, 1);
+            continue;
+        }
+        if (p.cur.k == TK_AT) {
+            next(&p);
+            if (p.cur.k != TK_IDENT || !p.cur.s || strcmp(p.cur.s, "link") != 0) {
+                err(&p, "E1124", "syntax_error", "expected `@link(\"library\")`", NULL);
+                continue;
+            }
+            next(&p);
+            expect(&p, TK_LPAREN, "`(`");
+            if (p.cur.k != TK_STR && p.cur.k != TK_RAWSTR) {
+                err(&p, "E1125", "syntax_error", "expected a library name string", NULL);
+                continue;
+            }
+            prog->links = (const char **)realloc(
+                prog->links, sizeof(char *) * (size_t)(prog->nlinks + 1));
+            prog->links[prog->nlinks++] = p.cur.s;
+            next(&p);
+            expect(&p, TK_RPAREN, "`)`");
+            accept(&p, TK_SEMI);
             continue;
         }
         if (p.cur.k == TK_TEST) {

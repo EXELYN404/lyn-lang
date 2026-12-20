@@ -2,7 +2,7 @@
   <img src="assets/logo.svg" width="48" height="48" alt="Lyn">
 </p>
 
-# Lyn Language Specification — v1.1.0
+# Lyn Language Specification — v1.2.0
 
 **Exelyn-Research** · file extension `.lyn` · CLI binary `lyn`
 
@@ -27,8 +27,8 @@ Design priorities, in order:
 | Command | Behaviour |
 | --- | --- |
 | `lyn init <project>` | Creates `<project>/lyn.toml` and `<project>/src/main.lyn` |
-| `lyn run <file.lyn> [-- args]` | Compiles to a temp binary and executes it |
-| `lyn build <file.lyn> [-o out] [--release]` | Emits a native binary (`--release` = `-O2 -s`, stripped) |
+| `lyn run <file.lyn> [--target wasm32-wasi] [-- args]` | Compiles and executes; WASI runs through `wasmtime` or Node |
+| `lyn build <file.lyn> [-o out] [--release] [--target wasm32-wasi] [--emit-c out.c]` | Emits a native binary (`--release` = `-O2 -s`, stripped) or a WASI module; `--emit-c` writes generated C99 |
 | `lyn verify <file.lyn> [--ai-json]` | Type + contract verification only; no code generation |
 | `lyn fmt <file.lyn> [--check]` | Deterministic canonical formatting |
 | `lyn doc [--ai]` | Compact language and standard-library reference |
@@ -52,7 +52,7 @@ test servers. `lyn update --check` never writes files, and
 
 ```json
 {
-  "tool": "lyn", "version": "1.1.0", "file": "src/main.lyn",
+  "tool": "lyn", "version": "1.2.0", "file": "src/main.lyn",
   "ok": false, "errors": 1, "warnings": 0,
   "diagnostics": [
     {
@@ -114,10 +114,15 @@ lyn: contract violation: requires `amount > 0` in fn transfer_credits (src/main.
 | `Regex` | compiled pattern handle from `std.regex` |
 | `HttpRequest`, `HttpResponse` | builtin handles from `std.net.http` |
 | `WebSocket` | upgraded full-duplex connection handle |
+| `cstr` | borrowed NUL-terminated C string (`const char *`) |
+| `ptr` | opaque C pointer (`void *`) |
+| `null` | null literal and null pointer type |
 | `Name` | user struct |
 
-`int` widens to `float` implicitly in arithmetic and calls. No other implicit
-conversions. `null` does not exist.
+`int` widens to `float` implicitly in arithmetic and calls. `cstr` converts
+implicitly to `str` when passed to a Lyn function. No other implicit conversions
+exist. `null` is assignable to `cstr`, `ptr`, and nullable handles; contracts
+should reject it where a non-null pointer is required.
 
 ---
 
@@ -273,6 +278,37 @@ runtime handle) carries a 64-bit reference count.
 
 ---
 
+## 7.1 C FFI
+
+`extern "C"` declares a C symbol without a Lyn body. `@link("name")` adds the
+library to the native link line (`-lname`). The compiler emits a `lyn_ffi_<name>`
+wrapper with an `__asm__("<name>")` alias, so calls link directly against libc
+or a system library.
+
+```lyn
+@link("m")
+extern "C" fn cos(x: float) -> float
+
+@link("c")
+extern "C" fn strlen(s: cstr) -> int
+    requires s != null
+    ensures result >= 0
+
+fn main() -> int {
+    let n = strlen("hello")
+    io.println("len={n} cos0={cos(0.0)}")
+    return 0
+}
+```
+
+* `cstr` arguments accept Lyn `str` values and C string literals; the runtime
+  keeps the temporary alive for the call.
+* A returned `cstr` converts to an owned Lyn `str` through `lyn_cstr_to_str`.
+* Contracts on extern functions are checked at the Lyn call boundary before the
+  foreign function runs. A failed precondition exits with code `3`.
+* FFI is native-only. The `wasm32-wasi` target rejects `extern "C"` declarations
+  at compile time rather than emitting a module with a mismatched C ABI.
+
 ## 8. Standard library
 
 Modules are built into the runtime; `import` makes their namespace available.
@@ -399,22 +435,39 @@ Diagnostic codes: `E1xxx` lexical/syntax, `E2xxx` contract, `E3xxx` type/semanti
 
 ---
 
+## 9.1 WebAssembly target
+
+`--target wasm32-wasi` emits a WASI command module with clang and wasi-libc. The
+portable core runtime (strings, ARC, containers, JSON, contracts, printing) is
+compiled for `wasm32-wasi`; HTTP, sockets, processes, and the native database
+engine remain native-only. The module exports `_start` and `__main_void`; `lyn
+run --target wasm32-wasi` executes it with `wasmtime` when present, otherwise
+through Node's WASI shim.
+
+`--emit-c <path>` writes the generated C99 and stops before invoking the C
+compiler, which is useful for auditing code generation and for AI agents that
+need to inspect the lowering.
+
 ## 10. Grammar (EBNF)
 
 ```ebnf
-program     = { import | const | struct | fn | test } ;
+program     = { link | import | const | struct | fn | extern | test } ;
+link        = "@link" "(" string ")" ;
 import      = "import" dotted ;
 const       = "const" ident ":" type "=" expr ;
 struct      = "struct" ident "{" { field | invariant } "}" ;
 field       = ident ":" type [ "=" expr ] ;
 invariant   = "invariant" expr ;
 fn          = "fn" ident "(" [ params ] ")" [ "->" type ] { contract } block ;
+extern      = "extern" string "fn" ident "(" [ params ] ")" [ "->" type ]
+              { contract } [ ";" ] ;
 test        = "test" string block ;
 contract    = ( "requires" | "ensures" ) expr ;
 params      = param { "," param } ;
 param       = ident ":" type ;
 
-type        = "int" | "float" | "str" | "bool" | "void" | "HttpRequest"
+type        = "int" | "float" | "str" | "bool" | "void" | "cstr"
+            | "ptr" [ "<" type ">" ] | "null" | "HttpRequest"
             | "HttpResponse" | "WebSocket" | "ProcessOutput" | "Regex"
             | ident [ "<" type { "," type } ">" ] ;
 
@@ -443,7 +496,8 @@ term        = factor { ( "+" | "-" ) factor } ;
 factor      = unary { ( "*" | "/" | "%" ) unary } ;
 unary       = [ "-" | "!" ] postfix ;
 postfix     = primary { "." ident [ "(" args ")" ] | "[" expr "]" | "(" args ")" | "?" } ;
-primary     = literal | ident | list | struct_lit | lambda | "(" expr ")" | if_expr ;
+primary     = literal | "null" | ident | list | struct_lit | lambda
+            | "(" expr ")" | if_expr ;
 lambda      = ( "|" [ param { "," param } ] "|" | "||" ) ( expr | block ) ;
 if_expr     = "if" expr block "else" block ;
 ```

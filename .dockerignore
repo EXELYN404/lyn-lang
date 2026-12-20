@@ -1,6 +1,10 @@
 .git
-.github
+.gitignore
+node_modules
 lyn
-benchmarks/.tmp
-examples/*/dist
+compiler/runtime_blob.c
+editors/vscode/*.vsix
+benchmarks/results.md
+assets
+examples
 tests

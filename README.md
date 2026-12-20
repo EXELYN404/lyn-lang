@@ -3,10 +3,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Exelyn-Research/lyn-lang/releases/tag/v1.1.0"><img src="https://img.shields.io/badge/release-v1.1.0-0284C7?style=flat-square" alt="Release v1.1.0"></a>
+  <a href="https://github.com/Exelyn-Research/lyn-lang/releases/tag/v1.2.0"><img src="https://img.shields.io/badge/release-v1.2.0-0284C7?style=flat-square" alt="Release v1.2.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0F172A?style=flat-square" alt="License Apache-2.0"></a>
-  <img src="https://img.shields.io/badge/platform-Linux%20x86__64-0F172A?style=flat-square" alt="Platform Linux x86_64">
-  <img src="https://img.shields.io/badge/compiler-431%20KB-0F172A?style=flat-square" alt="Compiler 431 KB">
+  <img src="https://img.shields.io/badge/platform-Linux%20x86__64%20%7C%20WASI-0F172A?style=flat-square" alt="Platform Linux x86_64 and WASI">
+  <img src="https://img.shields.io/badge/compiler-439%20KB-0F172A?style=flat-square" alt="Compiler 439 KB">
   <img src="https://img.shields.io/badge/tests-51%2F51%20%C2%B7%20ASan%2041%2F41-22C55E?style=flat-square" alt="Tests passing">
 </p>
 
@@ -18,7 +18,8 @@
   <a href="#packages">Packages</a> ·
   <a href="#diagnostics">Diagnostics</a> ·
   <a href="#profile">Profile</a> ·
-  <a href="#full-stack-example">Full-Stack Example</a>
+  <a href="#full-stack-example">Full-Stack Example</a> ·
+  <a href="#ffi-wasm">C FFI & WebAssembly</a>
 </p>
 
 Lyn is a compiled systems language for programs that need to be small, fast to build, and verifiable. The compiler emits C99, so the output is a native binary that links libc and nothing else; memory is managed by deterministic ARC, with no tracing collector and no lifetime syntax. Contracts are part of the type system: `requires`, `ensures`, `invariant`, and `old` are checked by the compiler and surfaced as structured JSON for editors, CI, and automated review.
@@ -39,7 +40,7 @@ The compiler is a single C11 executable. There is no LLVM dependency and no runt
 On Linux x86_64, install with one command:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.1.0/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.2.0/install.sh | sh
 ```
 
 The script detects whether it is running from a checkout, an extracted release tarball, or a pipe. With no local files it downloads the latest release, installs `lyn` plus `runtime/`, `std/`, and `SPEC.md`, then runs `lyn doctor`. On macOS and non-x86_64 hosts it builds from source with the system C compiler.
@@ -56,8 +57,8 @@ lyn doctor
 Pin a release or choose a prefix:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.1.0/install.sh | LYN_VERSION=v1.1.0 sh
-curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.1.0/install.sh | LYN_PREFIX="$HOME/.local" sh
+curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.2.0/install.sh | LYN_VERSION=v1.2.0 sh
+curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.2.0/install.sh | LYN_PREFIX="$HOME/.local" sh
 ```
 
 `install.sh` installs the compiler to `/usr/local/bin/lyn` when run as root, or `~/.local/bin/lyn` otherwise. It places `runtime/`, `std/`, and `SPEC.md` under the matching `share/lyn` prefix. The only host dependency for compiling Lyn programs is a C11 compiler: `cc`, `gcc`, or `clang`.
@@ -72,6 +73,19 @@ lyn run src/main.lyn
 
 `lyn init` writes `lyn.toml`, `src/main.lyn`, `src/util.lyn`, and an `AGENTS.md` guide for coding assistants. The generated project is already split across modules.
 
+### Docker sandbox
+
+A minimal Alpine image ships `gcc`, the Lyn compiler, the runtime, and `std`:
+
+```sh
+docker build -t lyn-sandbox .
+docker run --rm -it -v "$PWD:/workspace" lyn-sandbox
+```
+
+The image runs `lyn doctor` at build time and as a healthcheck, starts a shell
+by default, presets `LYN_HOME=/usr/local/share/lyn`, and needs no network access
+for native builds.
+
 ### Editor and terminal support
 
 `install.sh` also installs Lyn syntax files for GNU nano, Vim/Neovim, Sublime
@@ -80,10 +94,10 @@ official `assets/logo.svg` as the `.lyn` file icon. Optional editors and desktop
 utilities are skipped when they are not present; the compiler installation never
 fails because of them.
 
-Download `lyn-lang-1.1.0.vsix` from the [v1.1.0 release](https://github.com/Exelyn-Research/lyn-lang/releases/download/v1.1.0/lyn-lang-1.1.0.vsix) and install it from the download directory:
+Download `lyn-lang-1.2.0.vsix` from the [v1.2.0 release](https://github.com/Exelyn-Research/lyn-lang/releases/download/v1.2.0/lyn-lang-1.2.0.vsix) and install it from the download directory:
 
 ```sh
-code --install-extension lyn-lang-1.1.0.vsix
+code --install-extension lyn-lang-1.2.0.vsix
 ```
 
 For Tree-sitter editors, use the standalone grammar at
@@ -115,7 +129,7 @@ lyn doctor
 ```
 
 ```text
-lyn doctor — 1.1.0
+lyn doctor — 1.2.0
   LYN_HOME         : /home/you/.local/share/lyn (LYN_HOME)
   runtime          : /home/you/.local/share/lyn/runtime
   std              : /home/you/.local/share/lyn/std
@@ -363,27 +377,80 @@ Responses expose `status()`, `text()`, and `header(name)`. `http.stream_post(url
 
 ---
 
+## C FFI and WebAssembly
+
+<a id="ffi-wasm"></a>
+
+Lyn calls C directly. `extern "C"` declares the symbol, `@link("name")` adds the
+library, and contracts are checked before control crosses into foreign code.
+
+```lyn
+import std.io
+
+@link("m")
+extern "C" fn cos(x: float) -> float
+
+@link("c")
+extern "C" fn strlen(s: cstr) -> int
+    requires s != null
+    ensures result >= 0
+
+fn main() -> int {
+    let n = strlen("hello")
+    io.println("len={n} cos0={cos(0.0)}")
+    return 0
+}
+```
+
+`cstr` is a borrowed NUL-terminated C string and converts implicitly to `str`
+when it returns to Lyn. `ptr` is an opaque C pointer, and `null` is a real
+literal that contracts can reject. `examples/ffi_libc` exercises libc and libm,
+including a rejected `strlen(null)` call.
+
+The same source can target WebAssembly:
+
+```sh
+lyn build src/main.lyn --target wasm32-wasi -o app.wasm
+lyn run src/main.lyn --target wasm32-wasi
+lyn build src/main.lyn --target wasm32-wasi --emit-c app.c
+```
+
+The WASI target uses clang and wasi-libc and links the portable core runtime:
+ARC, strings, lists, maps, options/results, JSON, contracts, and printing.
+HTTP, sockets, subprocesses, the native database engine, and C FFI stay
+native-only; a wasm build rejects `extern "C"` declarations instead of
+emitting an ABI-mismatched module. The module exports `_start` and `__main_void`; `lyn run` uses `wasmtime` when it
+is installed and otherwise Node's WASI shim. `--emit-c` stops after generating
+C99 so agents and auditors can inspect the lowering.
+
+```sh
+$ lyn doctor
+  WebAssembly      : ready (wasm32-wasi)
+```
+
+---
+
 ## Architectural & Measured Profile
 
 <a id="profile"></a>
 
-Lyn 1.1.0 is measured on a release build with `cc -O2` on a 4-core x86_64 Linux host. The harness is reproducible with `./benchmarks/run_benchmarks.sh`; raw results live in `benchmarks/results.md`.
+Lyn 1.2.0 is measured on a release build with `cc -O2` on a 4-core x86_64 Linux host. The harness is reproducible with `./benchmarks/run_benchmarks.sh`; raw results live in `benchmarks/results.md`.
 
 <p align="center">
-  <img src="assets/metrics.svg" alt="Lyn v1.1.0 measured profile: 81 ms compile, 27 MB peak RSS, 103 KB CLI binary, 26,669 req/s at 0.407 ms p99" width="100%">
+  <img src="assets/metrics.svg" alt="Lyn v1.2.0 measured profile: 78 ms compile, 27 MB peak RSS, 103 KB CLI binary, 25,806 req/s at 0.72 ms p99" width="100%">
 </p>
 
-| Lyn v1.1.0, release build | Measured |
+| Lyn v1.2.0, release build | Measured |
 | --- | ---: |
-| Compile, recursive `fib(32)` | **81 ms** |
+| Compile, recursive `fib(32)` | **78 ms** |
 | Peak compile RSS | **27 MB** |
 | CLI binary, `-O2 -s` | **103 KB** |
 | Full SaaS binary, SPA + contracts | **195 KB** |
-| HTTP throughput, 5,000 keep-alive requests | **26,669 req/s** |
-| HTTP p99 latency | **0.407 ms** |
-| Endurance soak | **150,416 requests at 1.94 MB flat RSS** |
+| HTTP throughput, 5,000 keep-alive requests | **25,806 req/s** |
+| HTTP p99 latency | **0.72 ms** |
+| Endurance soak | **148,393 requests at 2.04 MB flat RSS** |
 | Full SaaS build | **0.51 s** |
-| Compiler binary, `-O2 -s` | **431 KB** |
+| Compiler binary, `-O2 -s` | **439 KB** |
 
 The SaaS numbers come from `examples/exelyn_agent_cloud`; the HTTP numbers use the same minimal keep-alive handler across the harness. These are single-host engineering measurements, useful for regression tracking and build sizing.
 
@@ -409,10 +476,10 @@ numbers produced by this harness.
 
 | Language | Host status | Compile | Binary | HTTP req/s | p99 | Contracts |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| **Lyn** | measured | **81 ms** | **103 KB** | **26,669** | **0.407 ms** | `requires` / `ensures` / `invariant` / `old` |
+| **Lyn** | measured | **78 ms** | **103 KB** | **25,806** | **0.72 ms** | `requires` / `ensures` / `invariant` / `old` |
 | **Rust** | toolchain absent | baseline: slower than C | 300 KB–2 MB typical | baseline: LLVM-class | baseline: low | external crates/macros |
 | **Go** | toolchain absent | baseline: fast | 2–8 MB static | baseline: GC runtime | baseline: low ms | none |
-| **C++20** | measured (g++) | **77 ms** | **16 KB** | **35,521** | **1.674 ms** | none until C++26 |
+| **C++20** | measured (g++) | **77 ms** | **16 KB** | **33,195** | **1.545 ms** | none until C++26 |
 | **Zig** | toolchain absent | baseline: fast | 100 KB–1 MB typical | baseline: native | baseline: low | none |
 | **Anthropic Rattle** | research preview absent | research toolchain | research artifact | not packaged | not packaged | dependent-type / AnTT proofs |
 
@@ -420,7 +487,7 @@ Raw output: `benchmarks/results.md`. The harness measures recursive `fib(32)`,
 peak compiler RSS, stripped binary size, and 5,000 keep-alive HTTP requests
 over 50 connections, taking the median of three runs.
 
-Lyn occupies a deliberate point in this space: a 431 KB compiler, millisecond builds, contracts that application code can use directly, and one native binary for services and tooling. It does not try to match Rust's zero-cost generic model, Go's ecosystem breadth, Zig's `comptime`, or C++'s raw control.
+Lyn occupies a deliberate point in this space: a 439 KB compiler, millisecond builds, contracts that application code can use directly, and one native binary for services and tooling. It does not try to match Rust's zero-cost generic model, Go's ecosystem breadth, Zig's `comptime`, or C++'s raw control.
 
 ---
 
@@ -432,14 +499,14 @@ Lyn occupies a deliberate point in this space: a 431 KB compiler, millisecond bu
 | Command | Purpose |
 | --- | --- |
 | `lyn init <project>` | Scaffold `lyn.toml`, `src/main.lyn`, `src/util.lyn`, `AGENTS.md` |
-| `lyn run <file>` | Compile and execute in one step |
-| `lyn build <file> -o <out> [--release] [--asan]` | Emit a native binary; keep the generated C with `LYN_KEEP_C=1` |
+| `lyn run <file> [--target wasm32-wasi]` | Compile and execute in one step |
+| `lyn build <file> -o <out> [--release] [--asan] [--target wasm32-wasi] [--emit-c out.c]` | Emit a native binary or WASI module; keep the generated C with `LYN_KEEP_C=1` or write it with `--emit-c` |
 | `lyn verify <file> [--ai-json] [--prove]` | Parse, type-check, and optionally prove contracts with Z3 |
 | `lyn fmt <file>` | Deterministic formatter; `--check` for CI |
 | `lyn doc [--ai]` | Print the language, contract, and stdlib reference |
 | `lyn test [path] [--fuzz N] [--asan]` | Run inline `test` blocks and optional contract fuzzing |
 | `lyn lsp` | Start the stdio Language Server (hover, definition, symbols, completion) |
-| `lyn doctor` | Report version, `LYN_HOME`, C compiler, ASan support, readiness |
+| `lyn doctor` | Report version, `LYN_HOME`, C compiler, ASan, WASI, readiness |
 | `lyn add <url>[@tag]` | Install a Git dependency into the content-addressed cache |
 | `lyn fetch` | Restore dependencies recorded in `lyn.lock` |
 | `lyn update [--check] [--version <tag>]` | Check for or install a verified release; pin or roll back with a tag |
@@ -595,15 +662,18 @@ python3 tests/http/load_test.py                  # 2,000 requests, 100 connectio
 python3 tests/http/rate_limit_test.py            # burst -> 200, overflow -> 429
 python3 tests/http/keep_alive_test.py            # reused HTTP/1.1 + HTTP/1.0 close
 python3 tests/editor_syntax_test.py              # editor syntax, MIME, installer assets
+python3 tests/ffi_test.py                        # C FFI, cstr, null contracts, ASan
+python3 tests/wasm_test.py                       # WASI build, run, emit-c, contracts
 python3 examples/exelyn_agent_cloud/tests/e2e.py http://127.0.0.1:8080
 ./benchmarks/run_benchmarks.sh                   # empirical benchmark table
 ```
 
-v1.1.0 adds capturing and block-body closures, local multi-file imports,
-top-level `test` blocks with contract fuzzing, `lyn lsp`, WebSocket routes,
-thread-safe HTTP rate limits, and the `std.time`, `std.sync`, `std.process`,
-`std.regex`, and `std.log` modules. The `lyn init` scaffold now writes
-`AGENTS.md` for agent-assisted projects.
+v1.2.0 adds C FFI (`extern "C"`, `@link`, `cstr`, `ptr`, `null`) and a
+`wasm32-wasi` target with `--emit-c`. It builds on v1.1.0, which added capturing
+and block-body closures, local multi-file imports, top-level `test` blocks with
+contract fuzzing, `lyn lsp`, WebSocket routes, thread-safe HTTP rate limits, and
+the `std.time`, `std.sync`, `std.process`, `std.regex`, and `std.log` modules.
+The `lyn init` scaffold writes `AGENTS.md` for agent-assisted projects.
 
 v1.0.1 fixes three production issues found by an external Lyn service: nested
 loops no longer emit a C identifier that can collide with system headers, return
@@ -634,7 +704,7 @@ result next to its script.
 | Strict C99 + ASan | `python3 tests/enterprise/strict_compiler_test.py` | **Strict `-Werror -pedantic` C99 compliance** for the compiler, 10 runtime objects and 2 generated programs; ASan+UBSan clean |
 | HTTP/JSON fuzz | `python3 tests/enterprise/http_json_fuzz_test.py` | 201 malformed/valid requests, 0 failures |
 | WAL crash recovery | `python3 tests/enterprise/db_crash_recovery_test.py` | **8/8 WAL crash-recovery scenarios**, including SIGKILL, recover a valid prefix |
-| Endurance soak | `python3 tests/enterprise/endurance_test.py --seconds 20 --threads 8` | **150,416-request soak test at 1.94 MB flat RSS**; 7,521 req/s, p99 2.601 ms, 0 errors |
+| Endurance soak | `python3 tests/enterprise/endurance_test.py --seconds 20 --threads 8` | **148,393-request soak test at 2.04 MB flat RSS**; 7,420 req/s, p99 2.635 ms, 0 errors |
 
 Measured on this host with GCC 14.2.0:
 
@@ -646,7 +716,7 @@ Measured on this host with GCC 14.2.0:
 | HTTP fuzz p99 / max | 0.603 ms / 4.013 ms |
 | Rate limiter burst / overflow | 30 × 200 / 50 × 429 |
 | WAL max recovery | 119.5 ms |
-| Soak throughput / p99 | 7,520.8 req/s / 2.601 ms |
+| Soak throughput / p99 | 7,419.6 req/s / 2.635 ms |
 | Soak RSS start / end | 1,932 / 1,940 KB |
 | Soak request errors | 0 |
 

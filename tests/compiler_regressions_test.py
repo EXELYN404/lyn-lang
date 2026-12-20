@@ -68,7 +68,33 @@ fn main() -> int {
         if run.returncode != 0 or run.stdout.strip() != "15":
             print("FAIL: formatted lambda output: %r" % run.stdout)
             return 1
-    print("compiler regression ok: collision-safe list loop counter and lambda fmt")
+        # A bare call to a void function must execute, not be dropped.
+        void_src = os.path.join(tmp, "void_call.lyn")
+        with open(void_src, "w", encoding="utf-8") as f:
+            f.write("""import std.io
+
+fn touch(x: int) {
+    io.println("void {x}")
+}
+
+fn main() -> int {
+    touch(7)
+    return 0
+}
+""")
+        void_bin = os.path.join(tmp, "void_call")
+        build = subprocess.run([LYN, "build", void_src, "-o", void_bin,
+                                "--release"], capture_output=True, text=True,
+                               timeout=60)
+        if build.returncode != 0:
+            print("FAIL: void-call program did not build:", build.stderr)
+            return 1
+        run = subprocess.run([void_bin], capture_output=True, text=True,
+                             timeout=30)
+        if run.returncode != 0 or run.stdout.strip() != "void 7":
+            print("FAIL: void-call output: %r" % run.stdout)
+            return 1
+    print("compiler regression ok: list loops, lambda fmt, and void calls")
     return 0
 
 

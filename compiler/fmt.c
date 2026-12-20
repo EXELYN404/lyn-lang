@@ -43,6 +43,12 @@ static void fmt_type(Arena *a, Buf *out, Type *t) {
             buf_puts(out, ">");
             break;
         }
+        case TY_PTR: {
+            buf_puts(out, "Ptr<");
+            fmt_type(a, out, t->a);
+            buf_puts(out, ">");
+            break;
+        }
         default: buf_puts(out, type_name(t)); break;
     }
     (void)a;
@@ -102,6 +108,7 @@ static void fmt_expr_prec(Arena *a, Buf *out, Expr *e, int prec) {
             break;
         }
         case EX_BOOL: buf_puts(out, e->bval ? "true" : "false"); break;
+        case EX_NULL: buf_puts(out, "null"); break;
         case EX_STR:
         case EX_INTERP: fmt_str_parts(a, out, e); break;
         case EX_IDENT: buf_puts(out, e->name ? e->name : "?"); break;
@@ -365,6 +372,9 @@ static void fmt_stmt(Arena *a, Buf *out, Stmt *s, int ind) {
 }
 
 void fmt_program(Arena *a, Program *p, Buf *out) {
+    for (int i = 0; i < p->nlinks; i++)
+        buf_printf(out, "@link(\"%s\")\n", p->links[i]);
+    if (p->nlinks) buf_putc(out, '\n');
     for (int i = 0; i < p->nimports; i++) buf_printf(out, "import %s\n", p->imports[i]);
     if (p->nimports) buf_putc(out, '\n');
     for (int i = 0; i < p->nconsts; i++) {
@@ -396,7 +406,7 @@ void fmt_program(Arena *a, Program *p, Buf *out) {
     }
     for (int i = 0; i < p->nfns; i++) {
         FnDecl *f = p->fns[i];
-        buf_printf(out, "fn %s(", f->name);
+        buf_printf(out, "%sfn %s(", f->is_extern ? "extern \"C\" " : "", f->name);
         for (int k = 0; k < f->nparams; k++) {
             if (k) buf_puts(out, ", ");
             buf_printf(out, "%s: ", f->params[k].name);
@@ -417,6 +427,10 @@ void fmt_program(Arena *a, Program *p, Buf *out) {
             buf_puts(out, "    ensures ");
             fmt_expr(a, out, f->ens[k]);
             buf_putc(out, '\n');
+        }
+        if (f->is_extern) {
+            buf_puts(out, "\n\n");
+            continue;
         }
         buf_puts(out, "{\n");
         if (f->body)

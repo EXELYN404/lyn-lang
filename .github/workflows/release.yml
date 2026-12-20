@@ -19,7 +19,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential python3 curl libcurl4-openssl-dev libssl-dev zlib1g-dev z3 libz3-dev
+          sudo apt-get install -y clang lld wasi-libc || true
+          sudo apt-get install -y libclang-rt-18-dev-wasm32 || sudo apt-get install -y libclang-rt-17-dev-wasm32 || true
           cc --version | head -1
+          clang --version | head -1 || true
       - name: Build compiler
         run: make -j"$(nproc)"
       - name: Round 1 - language and contracts
@@ -49,6 +52,10 @@ jobs:
         run: python3 tests/self_update_test.py
       - name: Compiler generated-C regression
         run: python3 tests/compiler_regressions_test.py
+      - name: C FFI regression
+        run: python3 tests/ffi_test.py
+      - name: WebAssembly/WASI regression
+        run: python3 tests/wasm_test.py
       - name: Round 3 - HTTP concurrency
         run: python3 tests/http/load_test.py
       - name: Round 3b - HTTP rate limiter
@@ -135,7 +142,7 @@ jobs:
           install -m 0644 assets/logo.svg "$STAGE/assets/logo.svg"
           install -m 0755 install.sh "$STAGE/install.sh"
           install -m 0644 SPEC.md "$STAGE/SPEC.md"
-          cp editors/vscode/lyn-lang-1.1.0.vsix .
+          cp editors/vscode/lyn-lang-1.2.0.vsix .
           tar -czf lyn-linux-x86_64.tar.gz "$STAGE"
           sha256sum lyn-linux-x86_64.tar.gz > lyn-linux-x86_64.tar.gz.sha256
       - name: Publish release
@@ -144,6 +151,6 @@ jobs:
           files: |
             lyn-linux-x86_64.tar.gz
             lyn-linux-x86_64.tar.gz.sha256
-            lyn-lang-1.1.0.vsix
+            lyn-lang-1.2.0.vsix
           generate_release_notes: true
           fail_on_unmatched_files: true

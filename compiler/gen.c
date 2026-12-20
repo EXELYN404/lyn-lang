@@ -167,6 +167,9 @@ static const char *ctype(G *g, Type *t) {
         case TY_PROCESS: return "LynProcessOutput *";
         case TY_REGEX: return "LynRegex *";
         case TY_WEBSOCKET: return "LynWebSocket *";
+        case TY_CSTR: return "const char *";
+        case TY_PTR: return "void *";
+        case TY_NULL: return "void *";
         case TY_FN: return "LynFn";
         case TY_STRUCT:
             return arena_printf(g->a, "Lyn_%s *",
@@ -528,17 +531,38 @@ static char *gen_user_call(G *g, Expr *e) {
     if (e->var && e->var->ty && e->var->ty->kind == TY_FN)
         return gen_indirect_call(g, e);
     char *args[32];
+    char *release_expr[32];
+    int release_arg[32];
     int need = 0;
+    memset(release_arg, 0, sizeof release_arg);
+    memset(release_expr, 0, sizeof release_expr);
     for (int i = 0; i < e->nargs && i < 32; i++) {
         Type *at = e->args[i]->ty;
+        Type *pt = e->callee && i < e->callee->nparams
+                       ? e->callee->params[i].ty
+                       : at;
         char *ce = gen_expr(g, e->args[i]);
         if (is_ref(at) && e->args[i]->owned) {
             char *t = tmpname(g, "a");
             estmt(g, "%s %s = %s;", ctype(g, at), t, ce);
             args[i] = t;
+            release_expr[i] = t;
+            release_arg[i] = 1;
             need = 1;
         } else {
             args[i] = ce;
+        }
+        if (pt && at && pt->kind == TY_CSTR && at->kind == TY_STR) {
+            args[i] = arena_printf(g->a, "(%s ? %s->data : NULL)", args[i],
+                                   args[i]);
+        } else if (pt && at && pt->kind == TY_STR && at->kind == TY_CSTR) {
+            args[i] = arena_printf(g->a, "lyn_cstr_to_str(%s)", args[i]);
+            release_expr[i] = args[i];
+            release_arg[i] = 1;
+            need = 1;
+        } else if (pt && at && (pt->kind == TY_CSTR || pt->kind == TY_PTR) &&
+                   at->kind == TY_NULL) {
+            args[i] = "NULL";
         }
     }
     Buf call;
@@ -557,14 +581,14 @@ static char *gen_user_call(G *g, Expr *e) {
         char *t = tmpname(g, "r");
         estmt(g, "%s %s = %s;", ctype(g, rt), t, result);
         for (int i = 0; i < e->nargs && i < 32; i++)
-            if (is_ref(e->args[i]->ty) && e->args[i]->owned)
-                estmt(g, "lyn_release_((void *)%s);", args[i]);
+            if (release_arg[i])
+                estmt(g, "lyn_release_((void *)%s);", release_expr[i]);
         return arena_strdup(g->a, t);
     }
     estmt(g, "%s;", result);
     for (int i = 0; i < e->nargs && i < 32; i++)
-        if (is_ref(e->args[i]->ty) && e->args[i]->owned)
-            estmt(g, "lyn_release_((void *)%s);", args[i]);
+        if (release_arg[i])
+            estmt(g, "lyn_release_((void *)%s);", release_expr[i]);
     return "((void)0)";
 }
 
@@ -768,6 +792,7 @@ static char *gen_expr(G *g, Expr *e) {
             return arena_printf(g->a, "((double)%s)", buf);
         }
         case EX_BOOL: return e->bval ? "true" : "false";
+        case EX_NULL: return "NULL";
         case EX_STR: {
             Buf b;
             buf_init(&b);
@@ -918,6 +943,26 @@ static char *gen_expr(G *g, Expr *e) {
         case EX_IF: return gen_if_expr(g, e);
         default: return "0";
     }
+}
+
+static char *coerce_value(G *g, Type *dst, Type *src, char *ce) {
+    if (!dst || !src) return ce;
+    if (dst->kind == TY_STR && src->kind == TY_CSTR)
+        return arena_printf(g->a, "lyn_cstr_to_str(%s)", ce);
+    if (dst->kind == TY_CSTR && src->kind == TY_STR)
+        return arena_printf(g->a, "(%s ? %s->data : NULL)", ce, ce);
+    if ((dst->kind == TY_CSTR || dst->kind == TY_PTR) && src->kind == TY_NULL)
+        return "NULL";
+    return ce;
+}
+
+static char *gen_to_dst(G *g, Type *dst, Expr *e) {
+    char *ce;
+    if (dst && dst->kind == TY_CSTR && e && e->ty && e->ty->kind == TY_STR)
+        ce = gen_expr(g, e);
+    else
+        ce = gen_owned(g, e);
+    return coerce_value(g, dst, e ? e->ty : NULL, ce);
 }
 
 static char *gen_owned(G *g, Expr *e) {
@@ -1988,7 +2033,7 @@ static void gen_stmt(G *g, Stmt *s) {
             const char *cn = local_name(g, s->name);
             char *ce = s->init ? (s->ty && s->ty->kind == TY_FN
                                       ? gen_fn_owned(g, s->init)
-                                      : gen_owned(g, s->init))
+                                      : gen_to_dst(g, s->ty, s->init))
                                : "0";
             if (s->ty && s->ty->kind == TY_FN) {
                 estmt(g, "LynFn %s = %s;", cn, ce);
@@ -2018,7 +2063,7 @@ static void gen_stmt(G *g, Stmt *s) {
                 }
                 char *val;
                 if (!strcmp(s->op, "=")) {
-                    val = gen_owned(g, s->value);
+                    val = gen_to_dst(g, ty, s->value);
                 } else {
                     char *v = gen_expr(g, s->value);
                     if (ty && ty->kind == TY_STR)
@@ -2047,7 +2092,7 @@ static void gen_stmt(G *g, Stmt *s) {
                             fd = &sty->st->fields[i];
                 char *val;
                 if (!strcmp(s->op, "=")) {
-                    val = gen_owned(g, s->value);
+                    val = gen_to_dst(g, fd ? fd->ty : s->value->ty, s->value);
                 } else {
                     char *v = gen_expr(g, s->value);
                     if (fd && fd->ty && fd->ty->kind == TY_STR)
@@ -2099,7 +2144,9 @@ static void gen_stmt(G *g, Stmt *s) {
                 estmt(g, "lyn_fn_release(%s);", t);
             } else if (s->expr->ty && is_ref(s->expr->ty))
                 estmt(g, "lyn_release_((void *)(%s));", ce);
-            else if (s->expr->ty && s->expr->ty->kind != TY_VOID)
+            else if (s->expr->ty && s->expr->ty->kind == TY_VOID)
+                estmt(g, "%s;", ce);
+            else if (s->expr->ty)
                 estmt(g, "(void)(%s);", ce);
             break;
         }
@@ -2303,7 +2350,7 @@ static void gen_stmt(G *g, Stmt *s) {
                 estmt(g, "return;");
                 break;
             }
-            char *ce = gen_owned(g, s->ret);
+            char *ce = gen_to_dst(g, rt, s->ret);
             int has_ens = g->fn && g->fn->nens > 0;
             if (rt && rt->kind == TY_FN) {
                 char *t = tmpname(g, "retfn");
@@ -2468,6 +2515,71 @@ static int fn_has_old(FnDecl *f) {
     for (int i = 0; i < f->nens; i++)
         if (expr_has_old_rec(f->ens[i])) return 1;
     return 0;
+}
+
+static void gen_extern_fn(G *g, FnDecl *f) {
+    Buf *saved = g->cur;
+    Buf body;
+    buf_init(&body);
+    g->fn = f;
+    g->tmp = 0;
+    g->cur = &body;
+    g->indent = 1;
+    g->scope = NULL;
+    gscope_push(g);
+    for (int i = 0; i < f->nparams; i++)
+        estmt(g, "(void)%s;", local_name(g, f->params[i].name));
+    for (int i = 0; i < f->nreqs; i++) {
+        Buf txt, esc;
+        buf_init(&txt);
+        buf_init(&esc);
+        fmt_expr(g->a, &txt, f->reqs[i]);
+        cstr(&esc, txt.data ? txt.data : "requires");
+        char *ce = gen_expr(g, f->reqs[i]);
+        estmt(g, "LYN_REQUIRE(%s, \"%s\", \"requires\", %s, \"%s\", %d);", ce,
+              f->name, esc.data, g->p->path ? g->p->path : "?", f->reqs[i]->line);
+        buf_free(&esc);
+        buf_free(&txt);
+    }
+    Buf call;
+    buf_init(&call);
+    buf_printf(&call, "lyn_ffi_%s(", fn_cname(f));
+    for (int i = 0; i < f->nparams; i++) {
+        if (i) buf_puts(&call, ", ");
+        buf_puts(&call, local_name(g, f->params[i].name));
+    }
+    buf_puts(&call, ")");
+    if (f->ret && f->ret->kind != TY_VOID) {
+        estmt(g, "%s __lyn_result = %s;", ctype(g, f->ret), call.data);
+        int saved_ens = g->in_ensures;
+        g->in_ensures = 1;
+        gen_ensures(g, f);
+        g->in_ensures = saved_ens;
+        gen_cleanup(g, g->scope, NULL);
+        estmt(g, "return __lyn_result;");
+    } else {
+        estmt(g, "%s;", call.data);
+        gen_cleanup(g, g->scope, NULL);
+        estmt(g, "return;");
+    }
+    buf_free(&call);
+    gscope_pop(g);
+    g->indent = 0;
+    g->cur = saved;
+
+    buf_printf(&g->bodies, "static LYN_UNUSED %s lyn_fn_%s(", ctype(g, f->ret),
+               fn_cname(f));
+    if (f->nparams == 0) buf_puts(&g->bodies, "void");
+    for (int i = 0; i < f->nparams; i++) {
+        if (i) buf_puts(&g->bodies, ", ");
+        buf_printf(&g->bodies, "%s %s", ctype(g, f->params[i].ty),
+                   local_name(g, f->params[i].name));
+    }
+    buf_puts(&g->bodies, ") {\n");
+    buf_puts(&g->bodies, body.data ? body.data : "");
+    buf_puts(&g->bodies, "}\n\n");
+    buf_free(&body);
+    g->fn = NULL;
 }
 
 static void gen_fn(G *g, FnDecl *f) {
@@ -2735,6 +2847,16 @@ static char *gen_program_mode(Arena *a, Program *p, Diags *d, int test_mode,
 
     for (int i = 0; i < p->nfns; i++) {
         FnDecl *f = p->fns[i];
+        if (f->is_extern) {
+            buf_printf(&g.protos, "extern %s lyn_ffi_%s(", ctype(&g, f->ret),
+                       fn_cname(f));
+            if (f->nparams == 0) buf_puts(&g.protos, "void");
+            for (int k = 0; k < f->nparams; k++) {
+                if (k) buf_puts(&g.protos, ", ");
+                buf_printf(&g.protos, "%s", ctype(&g, f->params[k].ty));
+            }
+            buf_printf(&g.protos, ") __asm__(\"%s\");\n", fn_cname(f));
+        }
         buf_printf(&g.protos, "static LYN_UNUSED %s lyn_fn_%s(", ctype(&g, f->ret),
                    fn_cname(f));
         if (f->nparams == 0) buf_puts(&g.protos, "void");
@@ -2758,7 +2880,10 @@ static char *gen_program_mode(Arena *a, Program *p, Diags *d, int test_mode,
     buf_puts(&g.protos, "\n");
 
     for (int i = 0; i < p->nstructs; i++) gen_struct(&g, p->structs[i]);
-    for (int i = 0; i < p->nfns; i++) gen_fn(&g, p->fns[i]);
+    for (int i = 0; i < p->nfns; i++) {
+        if (p->fns[i]->is_extern) gen_extern_fn(&g, p->fns[i]);
+        else gen_fn(&g, p->fns[i]);
+    }
     if (test_mode) {
         buf_puts(&g.bodies,
                  "static jmp_buf lyn_test_env;\n"

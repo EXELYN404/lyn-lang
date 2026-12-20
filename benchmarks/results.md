@@ -1,9 +1,9 @@
 # Lyn empirical benchmarks
 
-Generated: 2026-12-20T12:18:15Z
+Generated: 2026-12-20T22:56:32Z
 
 - CPU: AMD EPYC 9B14 (4 cores)
-- Lyn: lyn 1.1.0 (C11, ARC, contract-verified)
+- Lyn: lyn 1.2.0 (C11, ARC, contract-verified)
 - C: cc (Debian 14.2.0-19) 14.2.0
 - C++: g++ (Debian 14.2.0-19) 14.2.0
 - Workload: recursive fib(32), release build, median of 3 runs
@@ -12,22 +12,22 @@ Generated: 2026-12-20T12:18:15Z
 
 | Language | Compile ms | Peak compile RSS MB | Binary KB | fib(32) ms | HTTP req/s | HTTP p99 ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Lyn | 81 | 27 | 103 | 4 | 26669.2 | 0.407 |
-| C (gcc -O2) | 64 | 26 | 16 | 4 | 34377.9 | 1.582 |
-| C++ (g++ -O2) | 77 | 28 | 16 | 4 | 35520.7 | 1.674 |
+| Lyn | 78 | 27 | 103 | 4 | 25806.3 | 0.72 |
+| C (gcc -O2) | 61 | 26 | 16 | 4 | 35001.7 | 1.66 |
+| C++ (g++ -O2) | 77 | 28 | 16 | 4 | 33195.3 | 1.545 |
 
 ## Six-language comparison
 
 | Language | Host status | Compile ms | Binary KB | HTTP req/s | p99 ms | Memory/backend | Contracts |
 | --- | --- | ---: | ---: | ---: | ---: | --- | --- |
-| **Lyn** | measured | 81 | 103 | 26669.2 | 0.407 | ARC + C99 | requires / ensures / invariant / old |
+| **Lyn** | measured | 78 | 103 | 25806.3 | 0.72 | ARC + C99 | requires / ensures / invariant / old |
 | **Rust** | rustc/cargo absent | n/a | 300-2000 baseline | n/a | n/a | borrow checker + LLVM | external crates/macros |
 | **Go** | go absent | n/a | 2000-8000 baseline | n/a | n/a | tracing GC + native backend | none |
-| **C++20** | measured | 77 | 16 | 35520.7 | 1.674 | RAII/manual + GCC/LLVM | none until C++26 |
+| **C++20** | measured | 77 | 16 | 33195.3 | 1.545 | RAII/manual + GCC/LLVM | none until C++26 |
 | **Zig** | zig absent | n/a | 100-1000 baseline | n/a | n/a | explicit allocators + LLVM | none |
 | **Anthropic Rattle** | research preview absent | n/a | research artifact | n/a | n/a | AnTT dependent types -> x86 | dependent-type proofs |
 
-HTTP server build: Lyn 60ms/103KB, C 60ms/16KB, C++ 472ms/18KB.
+HTTP server build: Lyn 58ms/103KB, C 57ms/16KB, C++ 452ms/18KB.
 
 ## Cited baselines (not measured here)
 

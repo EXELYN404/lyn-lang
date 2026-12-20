@@ -173,7 +173,7 @@ static LynRes *request(LynStr *url, LynStr *body, LynMap *headers, int post,
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 2L);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "lyn/1.1.0");
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "lyn/1.2.0");
     curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, (long)net_timeout_ms());
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, (long)net_timeout_ms());
     curl_easy_setopt(c, CURLOPT_ERRORBUFFER, errbuf);
@@ -285,7 +285,7 @@ LynRes *lyn_http_client_stream_post(LynStr *url, LynStr *body, LynMap *headers,
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 2L);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "lyn/1.1.0");
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "lyn/1.2.0");
     curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, (long)net_timeout_ms());
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, (long)net_timeout_ms());
     curl_easy_setopt(c, CURLOPT_ERRORBUFFER, errbuf);
