@@ -390,11 +390,11 @@ result next to its script.
 
 | Audit | Command | Result |
 | --- | --- | --- |
-| Compiler fuzz | `python3 tests/enterprise/fuzz_test.py` | 615 inputs, 0 crashes/hangs, 585 structured diagnostics |
-| Strict C99 + ASan | `python3 tests/enterprise/strict_compiler_test.py` | compiler, 7 runtime objects, 2 generated programs warning-free; ASan+UBSan clean |
+| Compiler fuzz | `python3 tests/enterprise/fuzz_test.py` | **615 compiler fuzz inputs**, 0 crashes/hangs, 585 structured diagnostics |
+| Strict C99 + ASan | `python3 tests/enterprise/strict_compiler_test.py` | **Strict `-Werror -pedantic` C99 compliance** for the compiler, 7 runtime objects and 2 generated programs; ASan+UBSan clean |
 | HTTP/JSON fuzz | `python3 tests/enterprise/http_json_fuzz_test.py` | 201 malformed/valid requests, 0 failures |
-| WAL crash recovery | `python3 tests/enterprise/db_crash_recovery_test.py` | 8 scenarios including SIGKILL, valid prefix recovered |
-| Endurance soak | `python3 tests/enterprise/endurance_test.py --seconds 20 --threads 8` | 147,950 requests, 7,397 req/s, p99 2.687 ms, 0 errors, stable RSS |
+| WAL crash recovery | `python3 tests/enterprise/db_crash_recovery_test.py` | **8/8 WAL crash-recovery scenarios**, including SIGKILL, recover a valid prefix |
+| Endurance soak | `python3 tests/enterprise/endurance_test.py --seconds 20 --threads 8` | **147,950-request soak test at 2 MB flat RSS**; 7,397 req/s, p99 2.687 ms, 0 errors |
 
 Measured on this host with GCC 14.2.0:
 
