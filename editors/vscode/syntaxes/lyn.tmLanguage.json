@@ -1,0 +1,119 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Lyn",
+  "scopeName": "source.lyn",
+  "fileTypes": ["lyn"],
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#contracts" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#constants" },
+    { "include": "#operators" },
+    { "include": "#punctuation" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.lyn",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.lyn",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.raw.lyn",
+          "match": "\\br#*\"[^\"]*\"#*"
+        },
+        {
+          "name": "string.quoted.double.lyn",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.lyn",
+              "match": "\\\\[ntr\"\\\\{}0]"
+            },
+            {
+              "name": "meta.interpolation.lyn",
+              "match": "\\{[^}]*\\}"
+            }
+          ]
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.lyn",
+          "match": "\\b(0x[0-9A-Fa-f_]+|0b[01_]+|[0-9][0-9_]*(\\.[0-9_]+)?([eE][+-]?[0-9_]+)?)\\b"
+        }
+      ]
+    },
+    "contracts": {
+      "patterns": [
+        {
+          "name": "keyword.contract.lyn",
+          "match": "\\b(requires|ensures|invariant|old|result)\\b"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.declaration.lyn",
+          "match": "\\b(fn|let|mut|struct|const|import|extern|as)\\b"
+        },
+        {
+          "name": "keyword.control.lyn",
+          "match": "\\b(if|else|while|for|in|match|return|break|continue)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "storage.type.lyn",
+          "match": "\\b(int|float|str|bool|void|List|Map|Option|Result|Json|Db|HttpServer|HttpRequest|HttpResponse|Request|Response)\\b"
+        },
+        {
+          "name": "entity.name.type.lyn",
+          "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.lyn",
+          "match": "\\b(true|false|none|some|ok|err)\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.lyn",
+          "match": "[+\\-*/%=!<>&|?.:]+"
+        }
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        {
+          "name": "punctuation.lyn",
+          "match": "[(){}\\[\\],;]"
+        }
+      ]
+    }
+  }
+}

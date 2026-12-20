@@ -1,4 +1,4 @@
-/* main.c — the `lyn` command line driver. */
+/* main.c — the Lyn 1.0.1 `lyn` command line driver. */
 #include "lyn.h"
 
 #include <errno.h>

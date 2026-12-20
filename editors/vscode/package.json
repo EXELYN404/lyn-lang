@@ -1,0 +1,38 @@
+{
+  "name": "lyn-language",
+  "displayName": "Lyn",
+  "description": "Syntax highlighting, contracts, and .lyn file icons for the Lyn language.",
+  "version": "1.0.1",
+  "publisher": "Exelyn-Research",
+  "license": "Apache-2.0",
+  "icon": "assets/logo.svg",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": ["Programming Languages"],
+  "keywords": ["lyn", "contracts", "systems", "compiled"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "lyn",
+        "aliases": ["Lyn", "lyn"],
+        "extensions": [".lyn"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "lyn",
+        "scopeName": "source.lyn",
+        "path": "./syntaxes/lyn.tmLanguage.json"
+      }
+    ],
+    "iconThemes": [
+      {
+        "id": "lyn-file-icons",
+        "label": "Lyn File Icons",
+        "path": "./fileicons/lyn-icon-theme.json"
+      }
+    ]
+  }
+}

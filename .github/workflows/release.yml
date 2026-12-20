@@ -26,10 +26,16 @@ jobs:
         run: python3 tests/run_tests.py
       - name: Round 2 - AddressSanitizer, zero leaks
         run: python3 tests/run_asan.py
+      - name: Compiler generated-C regression
+        run: python3 tests/compiler_regressions_test.py
       - name: Round 3 - HTTP concurrency
         run: python3 tests/http/load_test.py
       - name: Round 3b - HTTP rate limiter
         run: python3 tests/http/rate_limit_test.py
+      - name: Round 3c - HTTP keep-alive
+        run: python3 tests/http/keep_alive_test.py
+      - name: Editor syntax, MIME, and installer assets
+        run: python3 tests/editor_syntax_test.py
       - name: Enterprise - compiler fuzz
         run: python3 tests/enterprise/fuzz_test.py
       - name: Enterprise - strict C99 and sanitizers
@@ -62,6 +68,9 @@ jobs:
           cd /tmp/lyn-ci-app
           /tmp/lyn-prefix/bin/lyn build src/main.lyn -o app --release
           ./app | grep -q "hello, world from Lyn"
+          test -f /tmp/lyn-prefix/share/lyn/editors/vim/syntax/lyn.vim
+          test -f /tmp/lyn-prefix/share/icons/hicolor/scalable/mimetypes/text-x-lyn.svg
+          test -f /tmp/lyn-prefix/share/mime/packages/lyn-mime.xml
       - name: Upload test logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -91,6 +100,9 @@ jobs:
           install -m 0755 lyn "$STAGE/bin/lyn"
           cp -R runtime "$STAGE/runtime"
           cp -R std "$STAGE/std"
+          cp -R editors "$STAGE/editors"
+          mkdir -p "$STAGE/assets"
+          install -m 0644 assets/logo.svg "$STAGE/assets/logo.svg"
           install -m 0755 install.sh "$STAGE/install.sh"
           install -m 0644 SPEC.md "$STAGE/SPEC.md"
           tar -czf lyn-linux-x86_64.tar.gz "$STAGE"

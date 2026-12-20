@@ -3,7 +3,7 @@
 Generated: 2026-12-20T02:10:03Z
 
 - CPU: AMD EPYC 9B14 (4 cores)
-- Lyn: lyn 1.0.0 (C11, ARC, contract-verified)
+- Lyn: lyn 1.0.1 (C11, ARC, contract-verified)
 - C: cc (Debian 14.2.0-19) 14.2.0
 - C++: g++ (Debian 14.2.0-19) 14.2.0
 - Workload: recursive fib(32), release build, median of 3 runs

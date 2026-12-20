@@ -1,0 +1,67 @@
+%YAML 1.2
+---
+name: Lyn
+file_extensions:
+  - lyn
+scope: source.lyn
+contexts:
+  main:
+    - match: //.*$
+      scope: comment.line.double-slash.lyn
+    - match: /\*
+      scope: punctuation.definition.comment.begin.lyn
+      push: block-comment
+    - match: r#*"
+      scope: punctuation.definition.string.begin.lyn
+      push: raw-string
+    - match: '"'
+      scope: punctuation.definition.string.begin.lyn
+      push: string
+    - match: '\b(0x[0-9A-Fa-f_]+|0b[01_]+|[0-9][0-9_]*(\.[0-9_]+)?([eE][+-]?[0-9_]+)?)\b'
+      scope: constant.numeric.lyn
+    - match: '\b(fn|let|mut|struct|const|import|extern|as)\b'
+      scope: keyword.declaration.lyn
+    - match: '\b(if|else|while|for|in|match|return|break|continue)\b'
+      scope: keyword.control.lyn
+    - match: '\b(requires|ensures|invariant|old|result)\b'
+      scope: keyword.contract.lyn
+    - match: '\b(int|float|str|bool|void|List|Map|Option|Result|Json|Db|HttpServer|HttpRequest|HttpResponse|Request|Response)\b'
+      scope: storage.type.lyn
+    - match: '\b(true|false|none|some|ok|err)\b'
+      scope: constant.language.lyn
+    - match: '\b[A-Z][A-Za-z0-9_]*\b'
+      scope: entity.name.type.lyn
+    - match: '[+\-*/%=!<>&|?.:]+'
+      scope: keyword.operator.lyn
+    - match: '[(){}\[\],;]'
+      scope: punctuation.lyn
+
+  block-comment:
+    - meta_scope: comment.block.lyn
+    - match: '\*/'
+      scope: punctuation.definition.comment.end.lyn
+      pop: true
+
+  string:
+    - meta_scope: string.quoted.double.lyn
+    - match: '\{'
+      scope: punctuation.section.interpolation.begin.lyn
+      push: interpolation
+    - match: '\\.'
+      scope: constant.character.escape.lyn
+    - match: '"'
+      scope: punctuation.definition.string.end.lyn
+      pop: true
+
+  raw-string:
+    - meta_scope: string.quoted.raw.lyn
+    - match: '"#*'
+      scope: punctuation.definition.string.end.lyn
+      pop: true
+
+  interpolation:
+    - meta_scope: meta.interpolation.lyn
+    - match: '\}'
+      scope: punctuation.section.interpolation.end.lyn
+      pop: true
+    - include: main

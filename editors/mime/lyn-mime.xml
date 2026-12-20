@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="text/x-lyn">
+    <comment>Lyn source file</comment>
+    <comment xml:lang="en">Lyn source file</comment>
+    <glob pattern="*.lyn"/>
+    <icon name="text-x-lyn"/>
+    <sub-class-of type="text/plain"/>
+  </mime-type>
+</mime-info>

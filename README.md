@@ -7,11 +7,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Exelyn-Research/lyn-lang/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/release-v1.0.0-0284C7?style=flat-square" alt="Release v1.0.0"></a>
+  <a href="https://github.com/Exelyn-Research/lyn-lang/releases/tag/v1.0.1"><img src="https://img.shields.io/badge/release-v1.0.1-0284C7?style=flat-square" alt="Release v1.0.1"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0F172A?style=flat-square" alt="License Apache-2.0"></a>
   <img src="https://img.shields.io/badge/platform-Linux%20x86__64-0F172A?style=flat-square" alt="Platform Linux x86_64">
   <img src="https://img.shields.io/badge/compiler-311%20KB-0F172A?style=flat-square" alt="Compiler 311 KB">
-  <img src="https://img.shields.io/badge/tests-42%2F42%20%C2%B7%20ASan%2032%2F32-22C55E?style=flat-square" alt="Tests passing">
+  <img src="https://img.shields.io/badge/tests-44%2F44%20%C2%B7%20ASan%2034%2F34-22C55E?style=flat-square" alt="Tests passing">
 </p>
 
 <p align="center">
@@ -41,7 +41,7 @@ The compiler is a single C11 executable. There is no LLVM dependency, no package
 On Linux x86_64, install with one command:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.0.0/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.0.1/install.sh | sh
 ```
 
 The script detects whether it is running from a checkout, an extracted release tarball, or a pipe. With no local files it downloads the latest release, installs `lyn` plus `runtime/`, `std/`, and `SPEC.md`, then runs `lyn doctor`. On macOS and non-x86_64 hosts it builds from source with the system C compiler.
@@ -58,8 +58,8 @@ lyn doctor
 Pin a release or choose a prefix:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.0.0/install.sh | LYN_VERSION=v1.0.0 sh
-curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.0.0/install.sh | LYN_PREFIX="$HOME/.local" sh
+curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.0.1/install.sh | LYN_VERSION=v1.0.1 sh
+curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.0.1/install.sh | LYN_PREFIX="$HOME/.local" sh
 ```
 
 `install.sh` installs the compiler to `/usr/local/bin/lyn` when run as root, or `~/.local/bin/lyn` otherwise. It places `runtime/`, `std/`, and `SPEC.md` under the matching `share/lyn` prefix. The only host dependency for compiling Lyn programs is a C11 compiler: `cc`, `gcc`, or `clang`.
@@ -74,6 +74,27 @@ lyn run src/main.lyn
 
 `lyn init` writes `lyn.toml`, `src/main.lyn`, `src/util.lyn`, and an `AGENTS.md` guide for coding agents. The generated project is already split across modules.
 
+### Editor and terminal support
+
+`install.sh` also installs Lyn syntax files for GNU nano, Vim/Neovim, Sublime
+Text/bat, and VS Code, registers the `text/x-lyn` MIME type, and installs the
+official `assets/logo.svg` as the `.lyn` file icon. Optional editors and desktop
+utilities are skipped when they are not present; the compiler installation never
+fails because of them.
+
+| Editor | Installed support |
+| --- | --- |
+| GNU nano | `lyn.nanorc`, included from `~/.nanorc` when nano is available |
+| Vim / Neovim | syntax and filetype detection under `~/.vim` and `~/.config/nvim` |
+| Sublime Text / bat | `Lyn.sublime-syntax`; `bat cache --build` runs when bat exists |
+| VS Code | `editors/vscode` language extension with grammar and file icon theme |
+| Desktop | `text/x-lyn` MIME XML and `text-x-lyn.svg` icon |
+
+GitHub renders `.lyn` files with the repository's `.gitattributes` language
+mapping. The syntax definitions cover contracts (`requires`, `ensures`,
+`invariant`, `old`, `result`), ARC-managed types, strings with interpolation,
+raw strings, and the standard `std.*` modules.
+
 ### Check the installation
 
 ```sh
@@ -81,7 +102,7 @@ lyn doctor
 ```
 
 ```text
-lyn doctor — 1.0.0
+lyn doctor — 1.0.1
   LYN_HOME         : /home/you/.local/share/lyn (LYN_HOME)
   runtime          : /home/you/.local/share/lyn/runtime
   std              : /home/you/.local/share/lyn/std
@@ -366,20 +387,30 @@ The example is 1,732 lines of Lyn. The release binary is 171 KB and links only l
 ```sh
 python3 tests/run_tests.py                       # language + contract suite
 python3 tests/run_asan.py                        # same suite with AddressSanitizer
+python3 tests/compiler_regressions_test.py       # generated-C loop identifier regression
 python3 tests/http/load_test.py                  # 2,000 requests, 100 connections
 python3 tests/http/rate_limit_test.py            # burst -> 200, overflow -> 429
+python3 tests/http/keep_alive_test.py            # reused HTTP/1.1 + HTTP/1.0 close
+python3 tests/editor_syntax_test.py              # editor syntax, MIME, installer assets
 python3 examples/exelyn_agent_cloud/tests/e2e.py http://127.0.0.1:8080
 ./benchmarks/run_benchmarks.sh                   # empirical benchmark table
 ```
+
+v1.0.1 fixes three production issues found by an external Lyn service: nested
+loops no longer emit a C identifier that can collide with system headers, return
+values are evaluated before ARC scope cleanup (including `Result` method calls),
+and HTTP/1.0 connections close cleanly while HTTP/1.1 keep-alive remains reusable.
 
 Current results:
 
 | Suite | Result |
 | --- | ---: |
-| Language + contracts | 42 / 42 |
-| AddressSanitizer | 32 / 32, zero leaks |
+| Language + contracts | 44 / 44 |
+| AddressSanitizer | 34 / 34, zero leaks |
 | HTTP concurrency | 2,000 requests, 0 failures |
+| HTTP keep-alive | 5 reused HTTP/1.1 requests; HTTP/1.0 closes |
 | Rate limiter | Burst of 3 → 200, overflow → 429 |
+| Editor + installer assets | nano, Vim, Neovim, Sublime/bat, VS Code, MIME, icon |
 | Exelyn Agent Cloud E2E | 47 / 47 |
 
 ### Enterprise hardening audits

@@ -1,0 +1,10 @@
+{
+  "iconDefinitions": {
+    "_lyn": {
+      "iconPath": "../assets/logo.svg"
+    }
+  },
+  "fileExtensions": {
+    "lyn": "_lyn"
+  }
+}

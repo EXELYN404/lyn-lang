@@ -1,0 +1,22 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: false
+// STDOUT: alpha
+import std.io
+import std.fs
+
+fn check() -> bool {
+    let r = fs.read_text("/tmp/lyn-return-arc-missing")
+    return r.is_ok()
+}
+
+fn first() -> str {
+    let parts = ["alpha", "beta"]
+    return parts[0]
+}
+
+fn main() -> int {
+    io.println(check())
+    io.println(first())
+    return 0
+}

@@ -1862,7 +1862,7 @@ static void gen_stmt(G *g, Stmt *s) {
                 estmt(g, "LynList *%s = %s;", it, ce);
                 pending_add(g, it);
                 estmt(g,
-                      "for (int64_t __k%d = 0; __k%d < lyn_list_len(%s); __k%d++) {",
+                      "for (int64_t _lyn_idx_%d = 0; _lyn_idx_%d < lyn_list_len(%s); _lyn_idx_%d++) {",
                       id, id, it, id);
                 g->indent++;
                 GScope *sc = gscope_push(g);
@@ -1872,7 +1872,7 @@ static void gen_stmt(G *g, Stmt *s) {
                                  ? s->iter->ty->a
                                  : NULL;
                 const char *u =
-                    unbox(g, elem, arena_printf(g->a, "%s->items[__k%d]", it, id));
+                    unbox(g, elem, arena_printf(g->a, "%s->items[_lyn_idx_%d]", it, id));
                 if (is_ref(elem))
                     estmt(g, "%s %s = (%s)LYN_RETAIN(%s);", ctype(g, elem), cn,
                           ctype(g, elem), u);
@@ -2050,8 +2050,15 @@ static void gen_stmt(G *g, Stmt *s) {
                 gen_cleanup(g, g->scope, NULL);
                 estmt(g, "return __lyn_result;");
             } else {
-                gen_cleanup(g, g->scope, NULL);
-                estmt(g, "return %s;", ce);
+                if (rt && rt->kind != TY_VOID) {
+                    char *t = tmpname(g, "ret");
+                    estmt(g, "%s %s = %s;", ctype(g, rt), t, ce);
+                    gen_cleanup(g, g->scope, NULL);
+                    estmt(g, "return %s;", t);
+                } else {
+                    gen_cleanup(g, g->scope, NULL);
+                    estmt(g, "return;");
+                }
             }
             break;
         }

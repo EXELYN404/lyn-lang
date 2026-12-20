@@ -2,7 +2,7 @@
   <img src="assets/logo.svg" width="48" height="48" alt="Lyn">
 </p>
 
-# Lyn Language Specification — v1.0
+# Lyn Language Specification — v1.0.1
 
 **Exelyn-Research** · file extension `.lyn` · CLI binary `lyn`
 
@@ -37,7 +37,7 @@ Design priorities, in order:
 
 ```json
 {
-  "tool": "lyn", "version": "1.0.0", "file": "src/main.lyn",
+  "tool": "lyn", "version": "1.0.1", "file": "src/main.lyn",
   "ok": false, "errors": 1, "warnings": 0,
   "diagnostics": [
     {

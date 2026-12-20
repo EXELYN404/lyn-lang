@@ -1,7 +1,7 @@
 #!/bin/sh
 # Copyright 2026 Exelyn-Research. Apache-2.0.
 # Lyn installer for a local checkout, an extracted release tarball, or:
-#   curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.0.0/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.0.1/install.sh | sh
 set -eu
 
 REPO="${LYN_REPO:-Exelyn-Research/lyn-lang}"
@@ -60,7 +60,7 @@ resolve_tag() {
             return 0
         fi
     fi
-    printf 'v1.0.0\n'
+    printf 'v1.0.1\n'
 }
 
 script_dir=$(CDPATH= cd "$(dirname "$0")" 2>/dev/null && pwd || pwd)
@@ -128,6 +128,65 @@ BIN_DIR="$PREFIX/bin"
 SHARE_DIR="$PREFIX/share/lyn"
 CC="${LYN_CC:-${CC:-cc}}"
 
+install_editor_support() {
+    [ -d editors ] || return 0
+    say "installing editor syntax, MIME type, and file icon"
+
+    rm -rf "$SHARE_DIR/editors"
+    cp -R editors "$SHARE_DIR/editors"
+
+    if [ -f assets/logo.svg ]; then
+        icon_dir="$PREFIX/share/icons/hicolor/scalable/mimetypes"
+        install -d "$icon_dir"
+        install -m 0644 assets/logo.svg "$icon_dir/text-x-lyn.svg"
+        if command -v gtk-update-icon-cache >/dev/null 2>&1 &&
+            [ -d "$PREFIX/share/icons/hicolor" ]; then
+            gtk-update-icon-cache -f -t "$PREFIX/share/icons/hicolor" >/dev/null 2>&1 || true
+        fi
+    fi
+
+    if [ -f editors/mime/lyn-mime.xml ]; then
+        mime_dir="$PREFIX/share/mime/packages"
+        install -d "$mime_dir"
+        install -m 0644 editors/mime/lyn-mime.xml "$mime_dir/lyn-mime.xml"
+        if command -v update-mime-database >/dev/null 2>&1; then
+            update-mime-database "$PREFIX/share/mime" >/dev/null 2>&1 || true
+        fi
+    fi
+
+    [ -n "${HOME:-}" ] && [ -d "$HOME" ] && [ -w "$HOME" ] || return 0
+    xdg_config="${XDG_CONFIG_HOME:-$HOME/.config}"
+
+    if [ -f editors/nano/lyn.nanorc ]; then
+        install -d "$xdg_config/nano"
+        install -m 0644 editors/nano/lyn.nanorc "$xdg_config/nano/lyn.nanorc"
+        if command -v nano >/dev/null 2>&1; then
+            nanorc="$HOME/.nanorc"
+            include_line="include \"$xdg_config/nano/lyn.nanorc\""
+            if [ ! -f "$nanorc" ] || ! grep -Fq "$include_line" "$nanorc"; then
+                printf '\n%s\n' "$include_line" >>"$nanorc"
+            fi
+        fi
+    fi
+
+    if [ -f editors/vim/syntax/lyn.vim ]; then
+        for root in "$HOME/.vim" "$xdg_config/nvim"; do
+            install -d "$root/syntax" "$root/ftdetect"
+            install -m 0644 editors/vim/syntax/lyn.vim "$root/syntax/lyn.vim"
+            install -m 0644 editors/vim/ftdetect/lyn.vim "$root/ftdetect/lyn.vim"
+        done
+    fi
+
+    if [ -f editors/sublime/Lyn.sublime-syntax ]; then
+        install -d "$xdg_config/bat/syntaxes"
+        install -m 0644 editors/sublime/Lyn.sublime-syntax \
+            "$xdg_config/bat/syntaxes/Lyn.sublime-syntax"
+        if command -v bat >/dev/null 2>&1; then
+            bat cache --build >/dev/null 2>&1 || true
+        fi
+    fi
+}
+
 if [ -f "./bin/lyn" ] && [ ! -f compiler/main.c ]; then
     BINARY="./bin/lyn"
     say "using prebuilt $BINARY"
@@ -153,6 +212,7 @@ rm -rf "$SHARE_DIR/runtime" "$SHARE_DIR/std"
 cp -R runtime "$SHARE_DIR/runtime"
 cp -R std "$SHARE_DIR/std"
 install -m 0644 SPEC.md "$SHARE_DIR/SPEC.md"
+install_editor_support
 
 say "installed $BIN_DIR/lyn"
 say "runtime and std at $SHARE_DIR"

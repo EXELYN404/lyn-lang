@@ -68,6 +68,7 @@ struct LynHttpRequest {
     char *path;
     char *query;
     char *body;
+    int http10;
     char *hnames[LYN_MAX_HEADERS];
     char *hvalues[LYN_MAX_HEADERS];
     int nh;
@@ -500,6 +501,7 @@ static int read_request(int fd, LynHttpRequest *req, char **bufp, size_t *lenp,
     if (!sp2 || sp2 == target) return 400;
     *sp2 = 0;
     if (strncmp(sp2 + 1, "HTTP/", 5) != 0) return 400;
+    req->http10 = strncmp(sp2 + 1, "HTTP/1.0", 8) == 0;
     char *q = strchr(target, '?');
     if (q) {
         *q = 0;
@@ -613,7 +615,7 @@ static void send_all(int fd, const char *buf, size_t n) {
 static void send_response(int fd, LynHttpResponse *r, int keep_alive) {
     char head[4096];
     int n = snprintf(head, sizeof head,
-                     "HTTP/1.1 %d %s\r\nServer: lyn/1.0\r\nContent-Type: %s\r\n",
+                     "HTTP/1.1 %d %s\r\nServer: lyn/1.0.1\r\nContent-Type: %s\r\n",
                      r->status, status_text(r->status), r->ctype);
     send_all(fd, head, (size_t)n);
     for (int i = 0; i < r->nh; i++) {
@@ -692,10 +694,10 @@ static void handle_conn(LynHttpServer *s, int fd) {
             free(pending);
             return;
         }
-        int keep = 1;
+        int keep = req.http10 ? 0 : 1;
         const char *conn = hdr_find(&req, "Connection");
         if (conn && strcasecmp(conn, "close") == 0) keep = 0;
-        if (strcmp(req.method, "HTTP/1.0") == 0) keep = 0;
+        else if (conn && strcasecmp(conn, "keep-alive") == 0) keep = 1;
 
         LynHttpResponse *resp = NULL;
         if (!rate_allow(s, client_ip, req.path)) {
