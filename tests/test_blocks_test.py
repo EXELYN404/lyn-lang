@@ -33,7 +33,8 @@ test "must fail" {
 
 
 def run(args):
-    return subprocess.run([LYN] + args, capture_output=True, text=True, timeout=120)
+    return subprocess.run([LYN] + args, capture_output=True, text=True,
+                          errors="replace", timeout=120)
 
 
 def main():

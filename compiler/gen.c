@@ -2763,12 +2763,16 @@ static char *gen_program_mode(Arena *a, Program *p, Diags *d, int test_mode,
         buf_puts(&g.bodies,
                  "static jmp_buf lyn_test_env;\n"
                  "static int lyn_test_failed;\n"
+                 "static char lyn_test_msg_buf[512];\n"
                  "static const char *lyn_test_msg;\n"
                  "static const char *lyn_test_file;\n"
                  "static int lyn_test_line;\n"
                  "static void lyn_test_hook(const char *kind, const char *msg, "
                  "const char *file, int line) {\n"
-                 "  (void)kind; lyn_test_failed = 1; lyn_test_msg = msg; "
+                 "  (void)kind; lyn_test_failed = 1;\n"
+                 "  snprintf(lyn_test_msg_buf, sizeof lyn_test_msg_buf, \"%s\", "
+                 "msg ? msg : \"\");\n"
+                 "  lyn_test_msg = lyn_test_msg_buf; "
                  "lyn_test_file = file; lyn_test_line = line;\n"
                  "  longjmp(lyn_test_env, 1);\n}\n\n");
         for (int i = 0; i < p->ntests; i++) gen_test_fn(&g, p->tests[i], i);

@@ -4,8 +4,8 @@
   "verify_diagnostics": 585,
   "build_ok": 21,
   "build_rejected": 594,
-  "max_verify_ms": 9.708166999189416,
-  "max_build_ms": 61.672870000620605,
+  "max_verify_ms": 9.684083001047838,
+  "max_build_ms": 68.09524499840336,
   "bytes": 6032675,
   "failures": 0,
   "pass": true

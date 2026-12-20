@@ -641,7 +641,7 @@ Measured on this host with GCC 14.2.0:
 | Enterprise metric | Result |
 | --- | ---: |
 | Compiler fuzz cases | 615 |
-| Compiler fuzz max verify / build | 9.71 ms / 61.67 ms |
+| Compiler fuzz max verify / build | 9.68 ms / 68.10 ms |
 | Strict generated C, full SaaS | 204,799 bytes |
 | HTTP fuzz p99 / max | 0.603 ms / 4.013 ms |
 | Rate limiter burst / overflow | 30 × 200 / 50 × 429 |
