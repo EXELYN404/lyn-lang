@@ -399,7 +399,7 @@ static int analyze(Doc *doc, Analysis *an) {
 static size_t line_start(const char *s, size_t len, int line) {
     size_t off = 0;
     for (int l = 0; l < line && off < len; l++) {
-        char *nl = memchr(s + off, '\n', len - off);
+        const char *nl = memchr(s + off, '\n', len - off);
         if (!nl) return len;
         off = (size_t)(nl - s) + 1;
     }
