@@ -335,22 +335,56 @@ static char *gen_binary(G *g, Expr *e) {
     if (!strcmp(op, "+") && ta0 && tb0 && ta0->kind == TY_STR &&
         tb0->kind == TY_STR)
         return gen_str_concat(g, e);
+    if (!strcmp(op, "&&") || !strcmp(op, "||")) {
+        /* short-circuit: the rhs must not run when the lhs already decides */
+        int is_and = op[0] == '&';
+        char *a = gen_expr(g, e->lhs);
+        char *t = tmpname(g, "lg");
+        estmt(g, "bool %s = %s;", t, a);
+        estmt(g, "if (%s%s) {", is_and ? "" : "!", t);
+        g->indent++;
+        char *b = gen_expr(g, e->rhs);
+        estmt(g, "%s = %s;", t, b);
+        g->indent--;
+        estmt(g, "}");
+        return arena_strdup(g->a, t);
+    }
     char *a = gen_expr(g, e->lhs);
+    char *at = NULL;
+    if (ta0 && is_ref(ta0) && e->lhs->owned) {
+        at = tmpname(g, "ba");
+        estmt(g, "%s %s = %s;", ctype(g, ta0), at, a);
+        a = at;
+    }
     char *b = gen_expr(g, e->rhs);
+    char *bt = NULL;
+    if (tb0 && is_ref(tb0) && e->rhs->owned) {
+        bt = tmpname(g, "bb");
+        estmt(g, "%s %s = %s;", ctype(g, tb0), bt, b);
+        b = bt;
+    }
     Type *ta = ta0, *tb = tb0;
-    if (!strcmp(op, "..")) return arena_printf(g->a, "lyn_range(%s, %s)", a, b);
-    if (!strcmp(op, "/") && ta && ta->kind == TY_INT && tb && tb->kind == TY_INT)
-        return arena_printf(g->a, "lyn_div_i(%s, %s, __FILE__, __LINE__)", a, b);
-    if (!strcmp(op, "%"))
-        return arena_printf(g->a, "lyn_mod_i(%s, %s, __FILE__, __LINE__)", a, b);
-    if ((!strcmp(op, "==") || !strcmp(op, "!=")) && ta && ta->kind == TY_STR)
-        return arena_printf(g->a, "%slyn_str_eq(%s, %s)",
-                            !strcmp(op, "==") ? "" : "!", a, b);
-    if ((!strcmp(op, "<") || !strcmp(op, "<=") || !strcmp(op, ">") ||
-         !strcmp(op, ">=")) &&
-        ta && ta->kind == TY_STR)
-        return arena_printf(g->a, "(lyn_str_cmp(%s, %s) %s 0)", a, b, op);
-    return arena_printf(g->a, "(%s %s %s)", a, op, b);
+    char *res;
+    if (!strcmp(op, "..")) res = arena_printf(g->a, "lyn_range(%s, %s)", a, b);
+    else if (!strcmp(op, "/") && ta && ta->kind == TY_INT && tb && tb->kind == TY_INT)
+        res = arena_printf(g->a, "lyn_div_i(%s, %s, __FILE__, __LINE__)", a, b);
+    else if (!strcmp(op, "%"))
+        res = arena_printf(g->a, "lyn_mod_i(%s, %s, __FILE__, __LINE__)", a, b);
+    else if ((!strcmp(op, "==") || !strcmp(op, "!=")) && ta && ta->kind == TY_STR)
+        res = arena_printf(g->a, "%slyn_str_eq(%s, %s)",
+                           !strcmp(op, "==") ? "" : "!", a, b);
+    else if ((!strcmp(op, "<") || !strcmp(op, "<=") || !strcmp(op, ">") ||
+              !strcmp(op, ">=")) &&
+             ta && ta->kind == TY_STR)
+        res = arena_printf(g->a, "(lyn_str_cmp(%s, %s) %s 0)", a, b, op);
+    else
+        res = arena_printf(g->a, "(%s %s %s)", a, op, b);
+    if (!at && !bt) return res;
+    char *rt = tmpname(g, "bx");
+    estmt(g, "%s %s = %s;", ctype(g, e->ty ? e->ty : ta), rt, res);
+    if (at) pending_release(g, at);
+    if (bt) pending_release(g, bt);
+    return arena_strdup(g->a, rt);
 }
 
 static char *gen_builtin(G *g, Expr *e);
@@ -514,6 +548,8 @@ static char *gen_expr(G *g, Expr *e) {
             if (g->in_ensures && !strcmp(e->name, "result")) return "__lyn_result";
             if (g->in_struct_inv && e->var)
                 return arena_printf(g->a, "self->%s", e->name);
+            if (e->var && e->var->is_global)
+                return arena_printf(g->a, "g_%s", e->name);
             if (e->var) return arena_printf(g->a, "%s", local_name(g, e->name));
             if (e->callee) return arena_printf(g->a, "(void *)lyn_fn_%s", e->name);
             for (int i = 0; i < g->p->nconsts; i++)
@@ -1212,6 +1248,7 @@ static char *gen_builtin_inner(G *g, Expr *e) {
         char *y = gen_expr(g, a[1]);
         return arena_printf(g->a, "lyn_http_server_new(%s, %s)", x, y);
     }
+    if (!strcmp(n, "time.now_ms")) return "lyn_now_ms()";
     if (!strcmp(n, "http.server")) return "lyn_http_server()";
     if (!strcmp(n, "http.route")) {
         char *x = gen_expr(g, a[0]);
@@ -1429,7 +1466,9 @@ static void gen_stmt(G *g, Stmt *s) {
         case ST_ASSIGN: {
             Expr *t = s->target;
             if (t->kind == EX_IDENT) {
-                const char *cn = local_name(g, t->name);
+                const char *cn = (t->var && t->var->is_global)
+                                     ? arena_printf(g->a, "g_%s", t->name)
+                                     : local_name(g, t->name);
                 Type *ty = t->var ? t->var->ty : t->ty;
                 char *val;
                 if (!strcmp(s->op, "=")) {
@@ -1884,6 +1923,28 @@ static void gen_fn(G *g, FnDecl *f) {
                 estmt(g, "%s %s = %s;", ctype(g, pt), snap, cn);
             }
         }
+        for (int gi = 0; gi < g->p->nglobals; gi++) {
+            const char *gname = g->p->globals[gi]->name;
+            char needle[160];
+            snprintf(needle, sizeof needle, "old(%s)", gname);
+            int used = 0;
+            for (int i = 0; i < f->nens && !used; i++) {
+                Buf t;
+                buf_init(&t);
+                fmt_expr(g->a, &t, f->ens[i]);
+                if (t.data && strstr(t.data, needle)) used = 1;
+                buf_free(&t);
+            }
+            if (!used) continue;
+            Type *gt = g->p->globals[gi]->ty;
+            const char *snap = arena_printf(g->a, "__old_%s", gname);
+            if (is_ref(gt)) {
+                estmt(g, "%s %s = LYN_RETAIN(g_%s);", ctype(g, gt), snap, gname);
+                gscope_declare(g, snap, gt, 1);
+            } else {
+                estmt(g, "%s %s = g_%s;", ctype(g, gt), snap, gname);
+            }
+        }
     }
     for (int i = 0; i < f->nreqs; i++) {
         Buf txt;
@@ -2011,6 +2072,30 @@ char *gen_program(Arena *a, Program *p, Diags *d) {
     buf_puts(&out, g.structs.data ? g.structs.data : "");
     buf_puts(&out, g.convs.data ? g.convs.data : "");
     buf_puts(&out, g.lambdas.data ? g.lambdas.data : "");
+    if (p->nglobals > 0) {
+        Buf ginit;
+        buf_init(&ginit);
+        g.cur = &ginit;
+        g.indent = 1;
+        g.scope = gscope_push(&g);
+        buf_puts(&out, "/* module globals */\n");
+        for (int i = 0; i < p->nglobals; i++) {
+            Stmt *gs = p->globals[i];
+            buf_printf(&out, "static %s g_%s;\n", ctype(&g, gs->ty), gs->name);
+        }
+        for (int i = 0; i < p->nglobals; i++) {
+            Stmt *gs = p->globals[i];
+            if (!gs->init) continue;
+            char *v = gen_expr(&g, gs->init);
+            estmt(&g, "g_%s = %s;", gs->name, v);
+        }
+        g.cur = NULL;
+        g.scope = NULL;
+        buf_puts(&out, "static void lyn_globals_init(void) {\n");
+        buf_puts(&out, ginit.data ? ginit.data : "");
+        buf_puts(&out, "}\n\n");
+        buf_free(&ginit);
+    }
     buf_puts(&out, g.bodies.data ? g.bodies.data : "");
 
     FnDecl *main_fn = NULL;
@@ -2019,6 +2104,7 @@ char *gen_program(Arena *a, Program *p, Diags *d) {
     if (main_fn) {
         buf_puts(&out, "int main(int argc, char **argv) {\n");
         buf_puts(&out, "  lyn_rt_init(argc, argv);\n");
+        if (p->nglobals > 0) buf_puts(&out, "  lyn_globals_init();\n");
         if (main_fn->ret && main_fn->ret->kind == TY_INT) {
             buf_puts(&out, "  int64_t __rc = lyn_fn_main();\n");
             buf_puts(&out, "  lyn_rt_shutdown();\n");

@@ -258,7 +258,8 @@ static const BSpec BUILTINS[] = {
     {"json.len", 1},          {"json.encode_map", 1},   {"json.parse_object", 1},
     {"json.get_str", 2},      {"crypto.sha256", 1},     {"crypto.hmac_sha256", 2},
     {"crypto.random_token", 1}, {"crypto.random_hex", 1}, {"crypto.uuid", 0},
-    {"crypto.constant_eq", 2}, {"db.open", 1},          {"db.insert", 3},
+    {"crypto.constant_eq", 2}, {"time.now_ms", 0},      {"db.open", 1},
+    {"db.insert", 3},
     {"db.get", 3},            {"db.all", 2},            {"db.update", 4},
     {"db.delete", 3},         {"db.find", 4},           {"db.count", 2},
     {"db.flush", 1},          {"db.close", 1},          {"db.exec", 2},
@@ -341,6 +342,7 @@ static Type *builtin_ret(Ck *c, Expr *e) {
         !strcmp(n, "crypto.uuid"))
         return strt;
     if (!strcmp(n, "crypto.constant_eq")) return boolt;
+    if (!strcmp(n, "time.now_ms")) return intt;
     if (!strcmp(n, "db.open")) return ty_generic(c, TY_RESULT, db);
     if (!strcmp(n, "db.insert")) return strt;
     if (!strcmp(n, "db.get") || !strcmp(n, "db.find"))
@@ -709,6 +711,17 @@ static Type *chk_method(Ck *c, Expr *e) {
     Type *recv = chk_expr(c, e->lhs);
     const char *m = e->name;
     for (int i = 0; i < e->nargs; i++) chk_expr(c, e->args[i]);
+    if ((!strcmp(m, "filter") || !strcmp(m, "map") || !strcmp(m, "sort_by") ||
+         !strcmp(m, "for_each")) &&
+        e->nargs == 1 && e->args[0] && e->args[0]->kind == EX_LAMBDA &&
+        e->args[0]->nlparams != 1)
+        ck_err_at(c, e->line, e->col, "E3024", "bad_lambda_arity",
+                  arena_printf(c->a,
+                               "`%s` takes a one-parameter lambda; a two-argument "
+                               "comparator is not supported — return a sort key "
+                               "instead, e.g. `.sort_by(|x| 0 - x.score)`",
+                               m),
+                  NULL, m, NULL);
     e->owned = 1;
     Type *intt = ty_new(c->a, TY_INT);
     Type *boolt = ty_new(c->a, TY_BOOL);
@@ -1499,11 +1512,19 @@ void check_program(Arena *a, Diags *d, Program *p) {
         f->ret = chk_type(&c, f->ret, f->line, f->col);
     }
 
+    Scope *gscope = scope_new(a, NULL);
+    for (int i = 0; i < p->nglobals; i++) {
+        c.scope = gscope;
+        chk_stmt(&c, p->globals[i]);
+        Var *gv = scope_lookup_local(gscope, p->globals[i]->name);
+        if (gv) gv->is_global = 1;
+    }
+
     for (int i = 0; i < p->nfns; i++) {
         FnDecl *f = p->fns[i];
         c.fn = f;
         c.loop_depth = 0;
-        c.scope = scope_new(a, NULL);
+        c.scope = scope_new(a, gscope);
         for (int k = 0; k < f->nparams; k++)
             scope_declare(a, c.scope, f->params[k].name, f->params[k].ty, 0, 1);
         for (int k = 0; k < f->nreqs; k++) chk_expr(&c, f->reqs[k]);

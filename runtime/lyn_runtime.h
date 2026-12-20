@@ -333,6 +333,9 @@ int64_t lyn_db_count(LynDb *db, const char *table);
 void lyn_db_flush(LynDb *db);
 void lyn_db_close(LynDb *db);
 
+/* ------------------------------------------------------------- clock ---- */
+int64_t lyn_now_ms(void);
+
 /* -------------------------------------------------------------- http ---- */
 typedef struct LynHttpServer LynHttpServer;
 typedef struct LynHttpRequest LynHttpRequest;

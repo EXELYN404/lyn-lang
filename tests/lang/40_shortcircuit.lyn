@@ -1,0 +1,28 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: 2
+// STDOUT: 2
+// STDOUT: short
+// STDOUT: short-or
+// && and || must not evaluate the right operand when the left decides.
+import std.io
+
+fn boom() -> bool { return true }
+
+fn scan(xs: List<int>) -> int {
+    let mut j = 0
+    while j < xs.len() && xs[j] < 3 { j = j + 1 }
+    return j
+}
+
+fn main() -> int {
+    let xs = [1, 2, 3, 4]
+    io.println(scan(xs))
+    let s = "abc"
+    let mut k = 0
+    while k < s.len() && s.char_at(k) != "c" { k = k + 1 }
+    io.println(k)
+    if false && boom() { io.println("bad") } else { io.println("short") }
+    if true || boom() { io.println("short-or") }
+    return 0
+}

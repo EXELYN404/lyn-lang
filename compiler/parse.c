@@ -410,7 +410,7 @@ static Expr *parse_primary(P *p) {
 static int is_module_name(const char *n) {
     return !strcmp(n, "io") || !strcmp(n, "fs") || !strcmp(n, "json") ||
            !strcmp(n, "crypto") || !strcmp(n, "db") || !strcmp(n, "http") ||
-           !strcmp(n, "ai") || !strcmp(n, "HttpServer") ||
+           !strcmp(n, "ai") || !strcmp(n, "time") || !strcmp(n, "HttpServer") ||
            !strcmp(n, "HttpResponse") || !strcmp(n, "std");
 }
 
@@ -1074,6 +1074,13 @@ Program *parse_program(Arena *a, Diags *d, const char *path, const char *src,
             parse_fn(&p);
             continue;
         }
+        if (p.cur.k == TK_LET) {
+            Stmt *g = parse_stmt(&p);
+            prog->globals = (Stmt **)realloc(
+                prog->globals, sizeof(Stmt *) * (size_t)(prog->nglobals + 1));
+            prog->globals[prog->nglobals++] = g;
+            continue;
+        }
         if (p.cur.k == TK_SEMI) {
             next(&p);
             continue;
@@ -1087,7 +1094,8 @@ Program *parse_program(Arena *a, Diags *d, const char *path, const char *src,
             err(&p, "E1117", "syntax_error", msg, NULL);
         }
         while (p.cur.k != TK_EOF && p.cur.k != TK_FN && p.cur.k != TK_STRUCT &&
-               p.cur.k != TK_CONST && p.cur.k != TK_IMPORT)
+               p.cur.k != TK_CONST && p.cur.k != TK_IMPORT &&
+               p.cur.k != TK_LET)
             next(&p);
     }
     return prog;

@@ -1,0 +1,37 @@
+// MODE: run
+// EXIT: 7
+// STDOUT: 6
+// STDOUT: 7
+// STDOUT: hits
+// STDOUT: 4
+// STDOUT: 10
+// Module-level state: AI agents can keep server handles and counters global.
+import std.io
+
+let mut counter: int = 5
+let label: str = "hits"
+let mut total: int = 0
+
+fn bump() -> int
+    requires counter >= 0
+    ensures result > old(counter)
+{
+    counter = counter + 1
+    return counter
+}
+
+fn record(n: int) -> int
+    requires n >= 0
+{
+    total = total + n
+    return total
+}
+
+fn main() -> int {
+    io.println(bump())
+    io.println(bump())
+    io.println(label)
+    io.println(record(4))
+    io.println(record(6))
+    return counter
+}

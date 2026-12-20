@@ -454,7 +454,8 @@ LynRes *lyn_json_decode(LynStr *s) {
 LynJson *lyn_json_parse_or(LynStr *s, LynJson *fallback) {
     LynRes *r = lyn_json_decode(s);
     if (lyn_res_is_ok(r)) {
-        LynJson *j = (LynJson *)lyn_res_get(r).as.p;
+        /* res_drop releases the payload, so the returned value needs its own ref */
+        LynJson *j = LYN_RETAIN((LynJson *)lyn_res_get(r).as.p);
         lyn_release_(r);
         return j;
     }

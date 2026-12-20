@@ -382,6 +382,8 @@ typedef struct {
     int nstructs;
     ConstDecl **consts;
     int nconsts;
+    Stmt **globals;
+    int nglobals;
     const char **imports;
     int nimports;
     const char *path;
@@ -393,6 +395,7 @@ typedef struct Var {
     Type *ty;
     int mut;
     int is_param;
+    int is_global;
 } Var;
 
 typedef struct Scope {

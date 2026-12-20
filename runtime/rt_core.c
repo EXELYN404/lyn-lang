@@ -989,6 +989,12 @@ LynList *lyn_str_split(LynStr *s, LynStr *sep) {
     return l;
 }
 
+int64_t lyn_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 LynList *lyn_range(int64_t a, int64_t b) {
     LynList *l = lyn_list_new(LYN_TAG_INT);
     for (int64_t i = a; i < b; i++) lyn_list_push(l, lyn_val_int(i));
