@@ -1,10 +1,10 @@
 #!/bin/sh
 # Copyright 2026 Exelyn-Research. Apache-2.0.
 # Lyn installer for a local checkout, an extracted release tarball, or:
-#   curl -fsSL https://raw.githubusercontent.com/EXELYN404/lyn-lang/refs/tags/v1.0.0/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.0.0/install.sh | sh
 set -eu
 
-REPO="${LYN_REPO:-EXELYN404/lyn-lang}"
+REPO="${LYN_REPO:-Exelyn-Research/lyn-lang}"
 VERSION="${LYN_VERSION:-latest}"
 ASSET="lyn-linux-x86_64.tar.gz"
 TMP_DIR=""

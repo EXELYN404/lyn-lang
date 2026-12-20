@@ -592,7 +592,7 @@ static const char *INIT_UTIL =
 static const char *INIT_AGENTS =
     "# AGENTS.md — writing Lyn\n"
     "\n"
-    "[![Lyn](https://raw.githubusercontent.com/EXELYN404/lyn-lang/main/assets/logo.svg)](https://github.com/EXELYN404/lyn-lang)\n"
+    "[![Lyn](https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/main/assets/logo.svg)](https://github.com/Exelyn-Research/lyn-lang)\n"
     "\n"
     "Maintained by **Exelyn-Research** <research@exelyn.dev>.\n"
     "\n"

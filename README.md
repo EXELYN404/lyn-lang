@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/EXELYN404/lyn-lang/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/release-v1.0.0-0284C7?style=flat-square" alt="Release v1.0.0"></a>
+  <a href="https://github.com/Exelyn-Research/lyn-lang/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/release-v1.0.0-0284C7?style=flat-square" alt="Release v1.0.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0F172A?style=flat-square" alt="License Apache-2.0"></a>
   <img src="https://img.shields.io/badge/platform-Linux%20x86__64-0F172A?style=flat-square" alt="Platform Linux x86_64">
   <img src="https://img.shields.io/badge/compiler-303%20KB-0F172A?style=flat-square" alt="Compiler 303 KB">
@@ -41,7 +41,7 @@ The compiler is a single C11 executable. There is no LLVM dependency, no package
 On Linux x86_64, install with one command:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/EXELYN404/lyn-lang/refs/tags/v1.0.0/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.0.0/install.sh | sh
 ```
 
 The script detects whether it is running from a checkout, an extracted release tarball, or a pipe. With no local files it downloads the latest release, installs `lyn` plus `runtime/`, `std/`, and `SPEC.md`, then runs `lyn doctor`. On macOS and non-x86_64 hosts it builds from source with the system C compiler.
@@ -49,7 +49,7 @@ The script detects whether it is running from a checkout, an extracted release t
 From a checkout:
 
 ```sh
-git clone https://github.com/EXELYN404/lyn-lang.git
+git clone https://github.com/Exelyn-Research/lyn-lang.git
 cd lyn-lang
 ./install.sh
 lyn doctor
@@ -58,8 +58,8 @@ lyn doctor
 Pin a release or choose a prefix:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/EXELYN404/lyn-lang/refs/tags/v1.0.0/install.sh | LYN_VERSION=v1.0.0 sh
-curl -fsSL https://raw.githubusercontent.com/EXELYN404/lyn-lang/refs/tags/v1.0.0/install.sh | LYN_PREFIX="$HOME/.local" sh
+curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.0.0/install.sh | LYN_VERSION=v1.0.0 sh
+curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.0.0/install.sh | LYN_PREFIX="$HOME/.local" sh
 ```
 
 `install.sh` installs the compiler to `/usr/local/bin/lyn` when run as root, or `~/.local/bin/lyn` otherwise. It places `runtime/`, `std/`, and `SPEC.md` under the matching `share/lyn` prefix. The only host dependency for compiling Lyn programs is a C11 compiler: `cc`, `gcc`, or `clang`.
