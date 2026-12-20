@@ -1,5 +1,7 @@
 # Exelyn Agent Cloud
 
+![Landing](docs/landing.png)
+
 A full-stack AI-agent SaaS written **100% in Lyn** — backend, contracts, data
 layer and the embedded SPA — compiled into a single native binary.
 
@@ -17,19 +19,29 @@ lyn build examples/exelyn_agent_cloud/src/main.lyn -o dist/exelyn-agent-cloud --
 | Auth | SHA-256 password hashing, 48-char bearer session tokens |
 | Billing | contract-verified credit ledger (5 credits per verified run) |
 | API keys | `lyn_sk_` + 64 hex chars, quota bound by contract |
-| Frontend | Dark Liquid Glass SPA embedded in the binary (`landing`, `/app`) |
+| Frontend | monochrome Liquid Glass SPA embedded in the binary (`/`, `/app`) |
+
+![Console](docs/console.png)
+
+The server, routes, auth, ledger, SSE stream and the SPA markup all come out of
+one 163 KB binary that links nothing but libc. Check it yourself:
+
+```sh
+LYN_KEEP_C=1 lyn build src/main.lyn -o /tmp/app --release   # prints the emitted C
+ldd /tmp/app                                                 # libc only
+```
 
 ## Contracts
 
 Every business rule is a contract, so an invalid state cannot be constructed:
 
 ```lyn
-fn charge_credits(balance: int, cost: int) -> int
+fn charge_credits(balance: int, cost: int) -> Result<int>
     requires cost > 0
     requires balance >= cost
     ensures result >= 0
-    ensures result == balance - cost
-{ return balance - cost }
+    ensures result == old(balance) - old(cost)
+{ return ok(balance - cost) }
 
 struct PgState {
     toks: List<str>
