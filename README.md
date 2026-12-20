@@ -1,8 +1,4 @@
 <p align="center">
-  <img src="assets/logo.svg" width="64" height="64" alt="Lyn interlocking ribbon L">
-</p>
-
-<p align="center">
   <img src="assets/banner.svg" alt="Lyn — Compiled Systems Language" width="100%">
 </p>
 
