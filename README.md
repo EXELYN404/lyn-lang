@@ -80,7 +80,20 @@ official `assets/logo.svg` as the `.lyn` file icon. Optional editors and desktop
 utilities are skipped when they are not present; the compiler installation never
 fails because of them.
 
-Download `lyn-lang-1.0.3.vsix` from the [v1.0.3 release](https://github.com/Exelyn-Research/lyn-lang/releases/download/v1.0.3/lyn-lang-1.0.3.vsix) and install it with `code --install-extension lyn-lang-1.0.3.vsix`.
+Download `lyn-lang-1.0.3.vsix` from the [v1.0.3 release](https://github.com/Exelyn-Research/lyn-lang/releases/download/v1.0.3/lyn-lang-1.0.3.vsix) and install it from the download directory:
+
+```sh
+code --install-extension lyn-lang-1.0.3.vsix
+```
+
+For Tree-sitter editors, use the standalone grammar at
+[Exelyn-Research/tree-sitter-lyn](https://github.com/Exelyn-Research/tree-sitter-lyn).
+It ships the generated parser, `queries/highlights.scm`, and `queries/locals.scm`.
+
+- **Neovim:** add the repository to `nvim-treesitter` as the `lyn` parser using `src/parser.c`, then register `lyn` for the `lyn` filetype (`source.lyn`).
+- **Zed:** load the grammar through a Zed language extension; point its Tree-sitter configuration at this repository and reuse `queries/highlights.scm` and `queries/locals.scm`.
+
+The grammar covers the same contracts, ARC-managed types, interpolation, raw strings, and `std.*` modules as the built-in syntax files.
 
 | Editor | Installed support |
 | --- | --- |
