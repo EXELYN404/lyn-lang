@@ -261,9 +261,11 @@ Modules are built into the runtime; `import` makes their namespace available.
 `crypto.random_token(bytes: int) -> str` (hex) `crypto.uuid() -> str`
 `crypto.constant_eq(a, b) -> bool`
 
-### `std.db.sqlite`
+### `std.db`
 Persistent embedded engine: write-ahead log + in-memory index + snapshot
-compaction. Records are JSON objects keyed by `id`.
+compaction, opened with `db.open(path)`. Records are JSON objects keyed by
+`id`. There is no SQL dialect and no SQLite dependency: the store is a
+purpose-built WAL engine so a Lyn binary stays dependency-free.
 
 `db.open(path) -> Result<Db>` `db.insert(db, table, doc: Json) -> str` (returns id)
 `db.get(db, table, id) -> Option<Json>` `db.all(db, table) -> List<Json>`
