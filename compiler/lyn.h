@@ -187,6 +187,8 @@ typedef struct Type Type;
 struct Type {
     TypeKind kind;
     Type *a, *b;
+    Type **params;
+    int nparams;
     const char *name;
     struct StructDecl *st;
 };
@@ -267,6 +269,11 @@ struct Expr {
     /* lambda */
     struct Param *lparams;
     int nlparams;
+    const char **caps;   /* free variable names captured by value */
+    Type **cap_tys;
+    int ncaps;
+    const char *lambda_fn; /* codegen: generated C function name */
+    const char *cap_env;   /* codegen: temporary environment expression */
     /* if expression */
     Expr *cond;
     Stmt *then_block, *else_block;

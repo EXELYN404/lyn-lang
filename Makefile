@@ -16,8 +16,12 @@ lyn: compiler/runtime_blob.c $(SRC)
 	$(CC) $(CFLAGS) -o lyn $(SRC)
 
 install: lyn
-	install -d $(PREFIX)/bin
+	install -d $(PREFIX)/bin $(PREFIX)/share/lyn
 	install -m 0755 lyn $(PREFIX)/bin/lyn
+	rm -rf $(PREFIX)/share/lyn/runtime $(PREFIX)/share/lyn/std
+	cp -R runtime $(PREFIX)/share/lyn/runtime
+	cp -R std $(PREFIX)/share/lyn/std
+	install -m 0644 SPEC.md $(PREFIX)/share/lyn/SPEC.md
 
 test: lyn
 	python3 tests/run_tests.py

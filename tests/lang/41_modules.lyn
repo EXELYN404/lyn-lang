@@ -1,0 +1,10 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: 42
+import std.io
+import util
+
+fn main() -> int {
+    io.println(triple(14))
+    return 0
+}

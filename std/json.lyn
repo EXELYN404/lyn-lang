@@ -1,0 +1,4 @@
+// Reference surface for `import std.json`.
+// json.parse(text) -> Result<Json>  json.encode(value) -> str
+// json.get(obj, key) -> Option<Json>  json.get_str/get_int/get_bool
+// json.set_str/set_int/set_bool  json.array()  json.push(array, value)

@@ -1,0 +1,4 @@
+// Reference surface for `import std.io`.
+// io.print(v) io.println(v) io.eprintln(v)
+// io.read_line() -> Option<str>
+// io.args() -> List<str>  io.env(key) -> Option<str>  io.exit(code)

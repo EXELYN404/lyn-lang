@@ -1,8 +1,32 @@
-// MODE: verify
-// VERIFY_OK: false
-// VERIFY_CODE: E3028
+// MODE: run
+// STDOUT: 13
+// STDOUT: 2
+// STDOUT: 13
+// STDOUT: 16
+// STDOUT: hi!
+// STDOUT: 6
+import std.io
+
 fn main() -> int {
     let base = 10
-    let f = |x: int| x + base
+    let add = |x: int| x + base
+    io.println(add(3))
+
+    let big = filter([1, 2, 3, 4], |x: int| x > base - 8)
+    io.println(len(big))
+
+    let mapped = map([1, 2, 3], |x: int| x + base)
+    io.println(mapped[2])
+
+    io.println(reduce([1, 2, 3], base, |acc: int, x: int| acc + x))
+
+    let suffix = "!"
+    let exclaim = |s: str| s + suffix
+    io.println(exclaim("hi"))
+
+    let mut n = 5
+    let f = |x: int| x + n
+    n = 100
+    io.println(f(1))
     return 0
 }

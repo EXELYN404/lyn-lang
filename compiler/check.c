@@ -267,7 +267,8 @@ static const BSpec BUILTINS[] = {
     {"http.route", 4},        {"http.static", 3},       {"http.json", 2},
     {"http.text", 2},         {"http.html", 2},         {"http.redirect", 1},
     {"http.sse", 1},          {"http.serve", 2},        {"http.header", 3},
-    {"http.cors", 2},         {"ai.tool", 3},           {"ai.call", 2},
+    {"http.cors", 2},         {"http.rate_limit", 4},   {"server.rate_limit", 4},
+    {"ai.tool", 3},           {"ai.call", 2},
     {"ai.result", 3},         {"ai.validate_args", 2},  {"ai.extract_json", 1},
     {"ai.repair", 1},         {"len", 1},               {"filter", 2},
     {"map", -1},              {"reduce", 3},            {"for_each", 2},
@@ -307,7 +308,9 @@ static Type *builtin_ret(Ck *c, Expr *e) {
         !strcmp(n, "json.push") || !strcmp(n, "db.flush") ||
         !strcmp(n, "db.close") || !strcmp(n, "http.route") ||
         !strcmp(n, "http.static") || !strcmp(n, "http.header") ||
-        !strcmp(n, "http.cors") || !strcmp(n, "panic") || !strcmp(n, "for_each"))
+        !strcmp(n, "http.cors") || !strcmp(n, "http.rate_limit") ||
+        !strcmp(n, "server.rate_limit") || !strcmp(n, "panic") ||
+        !strcmp(n, "for_each"))
         return voidt;
     if (!strcmp(n, "io.read_line") || !strcmp(n, "io.env"))
         return ty_generic(c, TY_OPTION, strt);
@@ -794,7 +797,8 @@ static Type *chk_method(Ck *c, Expr *e) {
             out = recv;
     } else if (recv->kind == TY_SERVER) {
         if (!strcmp(m, "get") || !strcmp(m, "post") || !strcmp(m, "put") ||
-            !strcmp(m, "delete") || !strcmp(m, "static"))
+            !strcmp(m, "delete") || !strcmp(m, "static") ||
+            !strcmp(m, "rate_limit"))
             out = voidt;
         else if (!strcmp(m, "listen")) out = ty_generic(c, TY_RESULT, boolt);
     } else if (recv->kind == TY_INT) {
@@ -915,18 +919,62 @@ static Type *chk_struct_lit(Ck *c, Expr *e) {
     return t;
 }
 
-static int expr_refs_outer(Expr *e, Scope *lambda_scope) {
-    if (!e) return 0;
-    if (e->kind == EX_IDENT && e->var) {
-        if (!scope_lookup_local(lambda_scope, e->name)) return 1;
+/* A closure captures, by value, every identifier that resolves to a binding
+ * in the enclosing function scope. Bindings introduced inside the lambda body
+ * (or a nested lambda's parameters) resolve to a different Var and are not
+ * captured. */
+typedef struct {
+    const char **names;
+    Type **tys;
+    int n;
+    Arena *a;
+} CapSet;
+
+static void cap_add(CapSet *cs, const char *name, Type *ty) {
+    for (int i = 0; i < cs->n; i++)
+        if (!strcmp(cs->names[i], name)) return;
+    if (cs->n >= 64) return;
+    cs->names[cs->n] = name;
+    cs->tys[cs->n] = ty;
+    cs->n++;
+}
+
+static void collect_caps_expr(CapSet *cs, Expr *e, Scope *outer);
+static void collect_caps_stmt(CapSet *cs, Stmt *s, Scope *outer);
+
+static void collect_caps_stmt(CapSet *cs, Stmt *s, Scope *outer) {
+    if (!s) return;
+    collect_caps_expr(cs, s->init, outer);
+    collect_caps_expr(cs, s->target, outer);
+    collect_caps_expr(cs, s->value, outer);
+    collect_caps_expr(cs, s->expr, outer);
+    collect_caps_expr(cs, s->cond, outer);
+    collect_caps_expr(cs, s->iter, outer);
+    collect_caps_expr(cs, s->lo, outer);
+    collect_caps_expr(cs, s->hi, outer);
+    collect_caps_expr(cs, s->subject, outer);
+    collect_caps_expr(cs, s->ret, outer);
+    collect_caps_stmt(cs, s->then_s, outer);
+    collect_caps_stmt(cs, s->else_s, outer);
+    for (int i = 0; i < s->nstmts; i++) collect_caps_stmt(cs, s->stmts[i], outer);
+    for (int i = 0; i < s->narms; i++) collect_caps_stmt(cs, s->arms[i].body, outer);
+}
+
+static void collect_caps_expr(CapSet *cs, Expr *e, Scope *outer) {
+    if (!e) return;
+    if (e->kind == EX_IDENT && e->var && !e->var->is_global) {
+        Var *ov = scope_lookup(outer, e->name);
+        if (ov == e->var) cap_add(cs, e->name, e->var->ty);
     }
-    if (expr_refs_outer(e->lhs, lambda_scope)) return 1;
-    if (expr_refs_outer(e->rhs, lambda_scope)) return 1;
-    for (int i = 0; i < e->nargs; i++)
-        if (expr_refs_outer(e->args[i], lambda_scope)) return 1;
-    for (int i = 0; i < e->nparts; i++)
-        if (e->parts[i].e && expr_refs_outer(e->parts[i].e, lambda_scope)) return 1;
-    return 0;
+    collect_caps_expr(cs, e->lhs, outer);
+    collect_caps_expr(cs, e->rhs, outer);
+    collect_caps_expr(cs, e->cond, outer);
+    for (int i = 0; i < e->nargs; i++) collect_caps_expr(cs, e->args[i], outer);
+    for (int i = 0; i < e->nparts; i++) collect_caps_expr(cs, e->parts[i].e, outer);
+    for (int i = 0; i < e->nsvals; i++) collect_caps_expr(cs, e->svals[i], outer);
+    collect_caps_stmt(cs, e->then_block, outer);
+    collect_caps_stmt(cs, e->else_block, outer);
+    for (int i = 0; i < e->narms; i++) collect_caps_stmt(cs, e->arms[i].body, outer);
 }
 
 static Type *chk_lambda(Ck *c, Expr *e) {
@@ -942,14 +990,24 @@ static Type *chk_lambda(Ck *c, Expr *e) {
         e->lparams[i].ty = pt;
         scope_declare(c->a, c->scope, e->lparams[i].name, pt, 0, 1);
     }
-    Scope *lambda_scope = c->scope;
     chk_expr(c, e->rhs);
-    if (expr_refs_outer(e->rhs, lambda_scope))
-        ck_err(c, e, "E3028", "closure_capture",
-               "lambdas cannot capture local variables in Lyn v1", NULL, NULL);
+    CapSet cs;
+    memset(&cs, 0, sizeof cs);
+    cs.a = c->a;
+    cs.names = (const char **)arena_alloc(c->a, sizeof(char *) * 64);
+    cs.tys = (Type **)arena_alloc(c->a, sizeof(Type *) * 64);
+    collect_caps_expr(&cs, e->rhs, outer);
+    e->caps = cs.names;
+    e->cap_tys = cs.tys;
+    e->ncaps = cs.n;
     c->scope = outer;
     Type *t = ty_new(c->a, TY_FN);
     t->a = e->rhs ? e->rhs->ty : NULL;
+    t->nparams = e->nlparams;
+    if (e->nlparams) {
+        t->params = (Type **)arena_alloc(c->a, sizeof(Type *) * (size_t)e->nlparams);
+        for (int i = 0; i < e->nlparams; i++) t->params[i] = e->lparams[i].ty;
+    }
     return t;
 }
 
@@ -1023,6 +1081,29 @@ static Type *chk_call(Ck *c, Expr *e) {
         for (int i = 0; i < e->nargs; i++) chk_expr(c, e->args[i]);
         e->owned = 1;
         return builtin_ret(c, e);
+    }
+    Var *fv = scope_lookup(c->scope, e->name);
+    if (fv && fv->ty && fv->ty->kind == TY_FN) {
+        e->var = fv;
+        Type *ft = fv->ty;
+        if (ft->nparams >= 0 && e->nargs != ft->nparams)
+            ck_err(c, e, "E3016", "arity_mismatch",
+                   arena_printf(c->a, "`%s` expects %d argument(s), got %d", e->name,
+                                ft->nparams, e->nargs),
+                   NULL, e->name);
+        for (int i = 0; i < e->nargs; i++) {
+            Type *at = chk_expr(c, e->args[i]);
+            if (i < ft->nparams && !assignable(ft->params[i], at))
+                ck_err(c, e, "E3004", "type_mismatch",
+                       arena_printf(c->a,
+                                    "argument %d of `%s` expects `%s`, found `%s`",
+                                    i + 1, e->name,
+                                    type_repr(c, ft->params[i]),
+                                    type_repr(c, at)),
+                       NULL, e->name);
+        }
+        e->owned = 1;
+        return ft->a ? ft->a : ty_new(c->a, TY_VOID);
     }
     ck_err(c, e, "E3001", "undefined_symbol",
            arena_printf(c->a, "undefined function `%s`", e->name),

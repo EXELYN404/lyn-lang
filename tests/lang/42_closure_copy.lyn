@@ -1,0 +1,19 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: 11
+// STDOUT: 12
+import std.io
+
+fn main() -> int {
+    let base = 10
+    let f = |x: int| x + base
+    let g = f
+    let mut h = |x: int| x
+    h = f
+    let xs = [1, 2]
+    let r1 = map(xs, g)
+    let r2 = map(xs, h)
+    io.println(r1[0])
+    io.println(r2[1])
+    return 0
+}

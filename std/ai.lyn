@@ -1,0 +1,4 @@
+// Reference surface for `import std.ai`.
+// ai.tool(name, description, params)  ai.call(name, args)
+// ai.result(name, ok, output)  ai.validate_args(args, required)
+// ai.extract_json(text)  ai.repair(diagnostic)

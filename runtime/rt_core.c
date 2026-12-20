@@ -816,7 +816,7 @@ LynList *lyn_filter(LynList *l, LynFn f) {
     for (int64_t i = 0; i < l->len; i++) {
         LynValue v = l->items[i];
         lyn_retain_(v.tag == LYN_TAG_PTR ? v.as.p : NULL);
-        if (val_truthy(fn(v))) lyn_list_push(out, v);
+        if (val_truthy(fn(f.env, v))) lyn_list_push(out, v);
         if (v.tag == LYN_TAG_PTR) lyn_release_(v.as.p);
     }
     return out;
@@ -827,7 +827,7 @@ LynList *lyn_map(LynList *l, LynFn f) {
     if (!l) return out;
     LynFn1 fn = (LynFn1)f.f;
     for (int64_t i = 0; i < l->len; i++) {
-        LynValue r = fn(l->items[i]);
+        LynValue r = fn(f.env, l->items[i]);
         if (i == 0) out->tag = r.tag;
         if (r.tag == LYN_TAG_PTR) {
             lyn_list_push(out, r);
@@ -845,7 +845,7 @@ LynValue lyn_reduce(LynList *l, LynValue init, LynFn f) {
     if (!l) return acc;
     LynFn2 fn = (LynFn2)f.f;
     for (int64_t i = 0; i < l->len; i++) {
-        LynValue r = fn(acc, l->items[i]);
+        LynValue r = fn(f.env, acc, l->items[i]);
         if (r.tag == LYN_TAG_PTR) lyn_retain_(r.as.p);
         if (acc.tag == LYN_TAG_PTR) lyn_release_(acc.as.p);
         acc = r;
@@ -858,7 +858,7 @@ void lyn_for_each(LynList *l, LynFn f) {
     LynFn1 fn = (LynFn1)f.f;
     for (int64_t i = 0; i < l->len; i++) {
         LynValue v = l->items[i];
-        LynValue r = fn(v);
+        LynValue r = fn(f.env, v);
         if (r.tag == LYN_TAG_PTR) lyn_release_(r.as.p);
     }
 }
@@ -867,7 +867,7 @@ bool lyn_any(LynList *l, LynFn f) {
     if (!l) return false;
     LynFn1 fn = (LynFn1)f.f;
     for (int64_t i = 0; i < l->len; i++)
-        if (val_truthy(fn(l->items[i]))) return true;
+        if (val_truthy(fn(f.env, l->items[i]))) return true;
     return false;
 }
 
@@ -875,7 +875,7 @@ bool lyn_all(LynList *l, LynFn f) {
     if (!l) return true;
     LynFn1 fn = (LynFn1)f.f;
     for (int64_t i = 0; i < l->len; i++)
-        if (!val_truthy(fn(l->items[i]))) return false;
+        if (!val_truthy(fn(f.env, l->items[i]))) return false;
     return true;
 }
 
@@ -904,10 +904,10 @@ LynList *lyn_sort_by(LynList *l, LynFn f) {
     for (int64_t i = 1; i < out->len; i++) {
         LynValue key = out->items[i];
         lyn_retain_(key.tag == LYN_TAG_PTR ? key.as.p : NULL);
-        LynValue kv = fn(key);
+        LynValue kv = fn(f.env, key);
         int64_t j = i - 1;
         while (j >= 0) {
-            LynValue pv = fn(out->items[j]);
+            LynValue pv = fn(f.env, out->items[j]);
             bool greater = false;
             if (kv.tag == LYN_TAG_INT && pv.tag == LYN_TAG_INT)
                 greater = pv.as.i > kv.as.i;

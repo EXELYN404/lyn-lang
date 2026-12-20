@@ -1,0 +1,4 @@
+// Reference surface for `import std.crypto`.
+// crypto.sha256(text) -> str  crypto.hmac_sha256(key, msg) -> str
+// crypto.random_hex(n) -> str  crypto.random_token(n) -> str
+// crypto.uuid() -> str  crypto.constant_eq(a, b) -> bool

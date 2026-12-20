@@ -1,0 +1,14 @@
+import std.io
+import std.net.http
+
+fn handle(req: HttpRequest) -> HttpResponse {
+    return http.text(200, "ok")
+}
+
+fn main() -> int {
+    let port = io.env("BENCH_PORT").unwrap_or("18080").to_int()
+    let srv = http.server()
+    srv.get("/", handle)
+    let rc = http.serve(srv, port)?
+    return 0
+}

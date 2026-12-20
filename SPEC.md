@@ -200,7 +200,7 @@ Arms are blocks `{ … }` or single expressions.
 | unary | `-x`, `!ok` |
 | binary | `a + b`, `a && b`, `a == b` (`&&` and `||` short-circuit) |
 | pipeline | `data \|> filter(positive) \|> map(double)` |
-| lambda | `\|x: int\| x * 2` (non-capturing) |
+| lambda | `\|x: int\| x * 2` (captures outer locals by value) |
 | error propagation | `let user = db.get_user(id)?` |
 | ternary-free | use `if` expressions: `let n = if ok { 1 } else { 0 }` |
 
@@ -210,6 +210,12 @@ Arms are blocks `{ … }` or single expressions.
 each element is projected to an int or float and the list is sorted ascending.
 Sort descending by negating the key (`xs.sort_by(|x| 0 - x.score)`). A lambda
 with the wrong arity is rejected with `E3024 bad_lambda_arity`.
+
+Lambdas capture outer locals by value. The compiler builds an ARC-managed
+environment: reference captures are retained when the closure is created and
+released when it dies. Captured values are read-only snapshots; mutate through
+a reference type when shared state is required. Closures work in `filter`,
+`map`, `sort_by`, and HTTP route handlers.
 
 **Pipeline semantics:** `value |> f(a, b)` ≡ `f(value, a, b)`; the piped value
 becomes the **first** argument. Chains associate left.

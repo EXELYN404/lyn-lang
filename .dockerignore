@@ -1,0 +1,6 @@
+.git
+.github
+lyn
+benchmarks/.tmp
+examples/*/dist
+tests

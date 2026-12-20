@@ -1,0 +1,6 @@
+// Reference surface for `import std.db.sqlite`.
+// db.open(path) -> Result<Db>
+// db.insert(db, table, doc) -> str  db.get(db, table, id) -> Option<Json>
+// db.all(db, table)  db.update(db, table, id, doc)  db.delete(db, table, id)
+// db.find(db, table, field, value)  db.count(db, table)
+// db.exec(db, sql)  db.query_json(db, sql)  db.flush(db)  db.close(db)

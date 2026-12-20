@@ -1,0 +1,15 @@
+import std.net.http
+
+fn handle(req: HttpRequest) -> HttpResponse {
+    return http.text(200, "ok")
+}
+
+fn main() -> int {
+    let prefix = "ok:"
+    let srv = http.server()
+    srv.get("/health", handle)
+    srv.get("/api/playground", |req: HttpRequest| http.text(200, prefix + req.path))
+    srv.rate_limit("/api/playground", 3, 60)
+    let rc = http.serve(srv, 8098)?
+    return 0
+}

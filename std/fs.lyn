@@ -1,0 +1,4 @@
+// Reference surface for `import std.fs`.
+// fs.read_text(path) -> Result<str>  fs.write_text(path, text) -> Result<bool>
+// fs.append_text(path, text)  fs.exists(path) -> bool  fs.remove(path)
+// fs.list_dir(path) -> List<str>  fs.mkdir(path)

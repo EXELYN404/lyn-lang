@@ -1,0 +1,12 @@
+// Reference surface for `import std.net.http`.
+// HttpServer.new(host, port)  http.server()  http.serve(server, port)
+// srv.get/post/put/delete(pattern, handler)  srv.static(prefix, dir)
+// srv.rate_limit(path_prefix, max_requests, window_sec)
+// srv.listen() -> Result<bool>
+// http.json(status, body)  http.text  http.html  http.redirect  http.sse
+// req.method req.path req.body req.header(name) req.query(name) req.param(name)
+// res.status(n) res.header(k, v) res.json(body) res.html(body)
+//
+// Handlers may be named functions or lambdas that capture local state:
+//   let greeting = "pong"
+//   srv.get("/ping", |req: HttpRequest| http.text(200, greeting))

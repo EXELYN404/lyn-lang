@@ -202,10 +202,10 @@ footer{border-top:1px solid rgba(255,255,255,.06);padding:34px 0 60px;color:var(
         <a class="btn ghost" href="#playground">Try the verifier</a>
       </div>
       <div class="proof">
-        <div><b>67 ms</b>full compile</div>
-        <div><b>83 KB</b>native binary</div>
+        <div><b>0.50 s</b>SaaS release build</div>
+        <div><b>171 KB</b>native binary</div>
         <div><b>0</b>runtime leaks</div>
-        <div><b>6.1k</b>req/s load-tested</div>
+        <div><b>6.0k</b>req/s load-tested</div>
       </div>
     </div>
     <div class="glass terminal">
@@ -259,19 +259,61 @@ footer{border-top:1px solid rgba(255,255,255,.06);padding:34px 0 60px;color:var(
     <div class="kicker">Benchmarks</div>
     <h2>Milliseconds, not minutes.</h2>
     <p class="sub">Lyn compiles straight to C99 and hands it to the system compiler — no LLVM, no cargo,
-    no borrow-checker queue. Bars are normalised to the slowest build in the set.</p>
-    <div class="glass" style="padding:30px;margin-top:32px">
+    no borrow-checker queue. Measured on a 4-core AMD EPYC 9B14 with <span class="mono">benchmarks/run_benchmarks.sh</span>:
+    recursive <span class="mono">fib(32)</span>, median of three release builds, and a 5,000-request keep-alive HTTP run.</p>
+    <div class="glass" style="padding:26px;margin-top:32px;overflow-x:auto">
+      <table class="mono" style="width:100%;border-collapse:collapse;font-size:12.5px;min-width:860px;color:#CFCFCF">
+        <thead>
+          <tr style="color:#8C8C8C;text-align:left;letter-spacing:.04em">
+            <th style="padding:10px 8px">LANGUAGE</th><th>COMPILE</th><th>BINARY</th>
+            <th>fib(32)</th><th>HTTP req/s</th><th>p99</th><th>CONTRACTS</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr style="border-top:1px solid rgba(255,255,255,.10)">
+            <td style="padding:11px 8px;color:#fff">Lyn</td><td>77 ms</td><td>87 KB</td>
+            <td>4 ms</td><td>16.7k</td><td>1.03 ms</td><td style="color:var(--ok)">native</td>
+          </tr>
+          <tr style="border-top:1px solid rgba(255,255,255,.06)">
+            <td style="padding:11px 8px">C (gcc -O2)</td><td>61 ms</td><td>16 KB</td>
+            <td>4 ms</td><td>22.0k</td><td>2.83 ms</td><td>no</td>
+          </tr>
+          <tr style="border-top:1px solid rgba(255,255,255,.06)">
+            <td style="padding:11px 8px">C++ (g++ -O2)</td><td>75 ms</td><td>16 KB</td>
+            <td>4 ms</td><td>21.7k</td><td>2.55 ms</td><td>no (C++26 pending)</td>
+          </tr>
+          <tr style="border-top:1px solid rgba(255,255,255,.06)">
+            <td style="padding:11px 8px">Rust</td><td>not installed</td><td>~300–500 KB</td>
+            <td>LLVM -O2</td><td>10k–100k+ *</td><td>framework *</td><td>external crates</td>
+          </tr>
+          <tr style="border-top:1px solid rgba(255,255,255,.06)">
+            <td style="padding:11px 8px">Go</td><td>not installed</td><td>~2–8 MB</td>
+            <td>GC runtime</td><td>10k–100k+ *</td><td>GC dependent</td><td>no</td>
+          </tr>
+          <tr style="border-top:1px solid rgba(255,255,255,.06)">
+            <td style="padding:11px 8px">Zig</td><td>not installed</td><td>small</td>
+            <td>LLVM -O2</td><td>std.http *</td><td>manual arenas</td><td>no</td>
+          </tr>
+          <tr style="border-top:1px solid rgba(255,255,255,.06)">
+            <td style="padding:11px 8px">Anthropic Rattle</td><td>research preview</td><td>n/a</td>
+            <td>n/a</td><td>n/a</td><td>n/a</td><td>dependent types</td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="sub" style="margin:18px 0 0;font-size:12.5px">* Rust, Go, Zig and Rattle toolchains are not installed
+      in this environment. Those cells are architectural/ecosystem baselines, not measurements from this machine.
+      Lyn, C and C++ rows are real runs. The production SaaS build (auth, credits, keys, agents, SSE, embedded SPA)
+      takes <b style="color:#fff">0.50 s</b> and produces a <b style="color:#fff">171 KB</b> binary.</p>
+    </div>
+    <div class="glass" style="padding:30px;margin-top:18px">
       <div class="rows">
-        <div class="row"><span class="nm">lyn build</span><div class="bar"><i style="width:4%"></i></div><span class="v">67 ms</span></div>
-        <div class="row"><span class="nm">rustc -O</span><div class="bar alt"><i style="width:100%"></i></div><span class="v">~1.7 s</span></div>
-        <div class="row" style="margin-top:8px"><span class="nm">lyn binary</span><div class="bar"><i style="width:20%"></i></div><span class="v">83 KB</span></div>
-        <div class="row"><span class="nm">rust binary</span><div class="bar alt"><i style="width:100%"></i></div><span class="v">~410 KB</span></div>
-        <div class="row" style="margin-top:8px"><span class="nm">compiler size</span><div class="bar"><i style="width:2%"></i></div><span class="v">282 KB</span></div>
-        <div class="row"><span class="nm">contract check</span><div class="bar"><i style="width:6%"></i></div><span class="v">4 ms</span></div>
+        <div class="row"><span class="nm">Lyn SaaS build</span><div class="bar"><i style="width:6%"></i></div><span class="v">0.50 s</span></div>
+        <div class="row"><span class="nm">Rust toolchain</span><div class="bar alt"><i style="width:100%"></i></div><span class="v">~500 MB</span></div>
+        <div class="row" style="margin-top:8px"><span class="nm">Lyn binary</span><div class="bar"><i style="width:17%"></i></div><span class="v">171 KB</span></div>
+        <div class="row"><span class="nm">Rust binary</span><div class="bar alt"><i style="width:41%"></i></div><span class="v">~410 KB</span></div>
+        <div class="row" style="margin-top:8px"><span class="nm">Lyn compiler</span><div class="bar"><i style="width:30%"></i></div><span class="v">303 KB</span></div>
+        <div class="row"><span class="nm">contract check</span><div class="bar"><i style="width:1%"></i></div><span class="v">4 ms</span></div>
       </div>
-      <p class="sub" style="margin:22px 0 0;font-size:13px">Lyn figures are measured by
-      <span class="mono">tests/bench.py</span> on this machine. Rust figures are typical release builds of an
-      equivalent program on the same machine class.</p>
     </div>
   </section>
 
@@ -1575,6 +1617,7 @@ fn h_health(req: Request) -> Response {
 fn main() -> int {
     let port = io.env("EXELYN_PORT").unwrap_or("8080").to_int()
     let srv = http.server()
+    srv.rate_limit("/api/playground", 30, 60)
     srv.get("/", h_landing)
     srv.get("/app", h_app)
     srv.get("/health", h_health)

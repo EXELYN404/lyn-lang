@@ -14,12 +14,14 @@ Anything after the header is the program.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LYN = os.environ.get("LYN", os.path.join(ROOT, "lyn"))
 TESTDIR = os.path.join(ROOT, "tests", "lang")
+SUPPORT = os.path.join(TESTDIR, "support")
 
 
 def parse_header(path):
@@ -62,6 +64,10 @@ def run_case(path):
     meta, src = parse_header(path)
     work = os.path.join(ROOT, ".build", "tests")
     os.makedirs(work, exist_ok=True)
+    if os.path.isdir(SUPPORT):
+        for support in os.listdir(SUPPORT):
+            if support.endswith(".lyn"):
+                shutil.copy2(os.path.join(SUPPORT, support), os.path.join(work, support))
     prog = os.path.join(work, name)
     with open(prog, "w", encoding="utf-8") as fh:
         fh.write(src)

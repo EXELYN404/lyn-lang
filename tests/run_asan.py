@@ -2,18 +2,23 @@
 """Round 2: build every run-mode test with AddressSanitizer and require zero
 leaks and zero memory errors."""
 import os
+import shutil
 import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LYN = os.environ.get("LYN", os.path.join(ROOT, "lyn"))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
-from run_tests import parse_header, TESTDIR  # noqa: E402
+from run_tests import parse_header, TESTDIR, SUPPORT  # noqa: E402
 
 
 def main():
     work = os.path.join(ROOT, ".build", "asan")
     os.makedirs(work, exist_ok=True)
+    if os.path.isdir(SUPPORT):
+        for support in os.listdir(SUPPORT):
+            if support.endswith(".lyn"):
+                shutil.copy2(os.path.join(SUPPORT, support), os.path.join(work, support))
     files = sorted(f for f in os.listdir(TESTDIR) if f.endswith(".lyn"))
     passed = failed = 0
     for f in files:

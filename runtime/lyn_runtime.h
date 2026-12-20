@@ -341,10 +341,15 @@ typedef struct LynHttpServer LynHttpServer;
 typedef struct LynHttpRequest LynHttpRequest;
 typedef struct LynHttpResponse LynHttpResponse;
 typedef LynHttpResponse *(*LynHandler)(LynHttpRequest *);
+typedef LynHttpResponse *(*LynHandlerEnv)(void *env, LynHttpRequest *);
 
 LynHttpServer *lyn_http_server(void);
 void lyn_http_route(LynHttpServer *s, const char *method, const char *pattern,
                     LynHandler h);
+void lyn_http_route_env(LynHttpServer *s, const char *method, const char *pattern,
+                        LynHandlerEnv h, void *env);
+void lyn_http_rate_limit(LynHttpServer *s, const char *prefix, int64_t max_requests,
+                         int64_t window_sec);
 void lyn_http_static(LynHttpServer *s, const char *prefix, const char *dir);
 LynHttpResponse *lyn_http_json(int64_t status, LynStr *body);
 LynHttpResponse *lyn_http_text(int64_t status, LynStr *body);
@@ -410,13 +415,18 @@ LynRes *lyn_ai_extract_json(LynStr *text);
 LynStr *lyn_ai_repair(LynStr *diag);
 
 /* ------------------------------------------------- higher-order list ---- */
-typedef LynValue (*LynFn1)(LynValue);
-typedef LynValue (*LynFn2)(LynValue, LynValue);
+typedef LynValue (*LynFn1)(void *env, LynValue);
+typedef LynValue (*LynFn2)(void *env, LynValue, LynValue);
 
 typedef struct LynFn {
     void *f;
     int arity;
+    void *env; /* owned closure environment, or NULL */
 } LynFn;
+
+static inline void lyn_fn_release(LynFn f) {
+    if (f.env) lyn_release_(f.env);
+}
 
 LynList *lyn_filter(LynList *l, LynFn f);
 LynList *lyn_map(LynList *l, LynFn f);

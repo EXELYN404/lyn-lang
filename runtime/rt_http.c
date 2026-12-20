@@ -25,12 +25,28 @@ typedef struct Route {
     char **segs;
     int nsegs;
     LynHandler handler;
+    LynHandlerEnv henv;
+    void *env;
 } Route;
 
 typedef struct StaticMount {
     char *prefix;
     char *dir;
 } StaticMount;
+
+typedef struct RateRule {
+    char *prefix;
+    double max;
+    int64_t window_ms;
+} RateRule;
+
+typedef struct RateEntry {
+    char ip[64];
+    const char *prefix;
+    double tokens;
+    int64_t last_ms;
+    struct RateEntry *next;
+} RateEntry;
 
 struct LynHttpServer {
     int port;
@@ -40,6 +56,11 @@ struct LynHttpServer {
     int cap;
     StaticMount *mounts;
     int nmounts;
+    RateRule *rules;
+    int nrules;
+    int rule_cap;
+    RateEntry *entries;
+    pthread_mutex_t rate_mu;
 };
 
 struct LynHttpRequest {
@@ -105,6 +126,7 @@ LynHttpServer *lyn_http_server(void) {
     s->cap = 32;
     s->routes = (Route *)calloc((size_t)s->cap, sizeof(Route));
     s->mounts = (StaticMount *)calloc(32, sizeof(StaticMount));
+    pthread_mutex_init(&s->rate_mu, NULL);
     return s;
 }
 
@@ -138,6 +160,77 @@ void lyn_http_route(LynHttpServer *s, const char *method, const char *pattern,
     r->pattern = strdup(pattern);
     r->segs = split_segments(pattern, &r->nsegs);
     r->handler = h;
+    r->henv = NULL;
+    r->env = NULL;
+}
+
+void lyn_http_route_env(LynHttpServer *s, const char *method, const char *pattern,
+                        LynHandlerEnv h, void *env) {
+    if (s->nroutes == s->cap) {
+        s->cap *= 2;
+        s->routes = (Route *)realloc(s->routes, sizeof(Route) * (size_t)s->cap);
+    }
+    Route *r = &s->routes[s->nroutes++];
+    r->method = strdup(method);
+    r->pattern = strdup(pattern);
+    r->segs = split_segments(pattern, &r->nsegs);
+    r->handler = NULL;
+    r->henv = h;
+    r->env = env;
+}
+
+void lyn_http_rate_limit(LynHttpServer *s, const char *prefix, int64_t max_requests,
+                         int64_t window_sec) {
+    if (max_requests <= 0 || window_sec <= 0) return;
+    if (s->nrules == s->rule_cap) {
+        s->rule_cap = s->rule_cap ? s->rule_cap * 2 : 8;
+        s->rules = (RateRule *)realloc(s->rules, sizeof(RateRule) * (size_t)s->rule_cap);
+    }
+    RateRule *r = &s->rules[s->nrules++];
+    r->prefix = strdup(prefix ? prefix : "");
+    r->max = (double)max_requests;
+    r->window_ms = window_sec * 1000;
+}
+
+/* Token bucket keyed by (client IP, matching prefix). Thread-safe. */
+static int rate_allow(LynHttpServer *s, const char *ip, const char *path) {
+    if (!s || s->nrules == 0) return 1;
+    const RateRule *rule = NULL;
+    size_t best = 0;
+    for (int i = 0; i < s->nrules; i++) {
+        size_t n = strlen(s->rules[i].prefix);
+        if (n >= best && strncmp(path, s->rules[i].prefix, n) == 0) {
+            rule = &s->rules[i];
+            best = n;
+        }
+    }
+    if (!rule) return 1;
+    int64_t now = lyn_now_ms();
+    int allow = 0;
+    pthread_mutex_lock(&s->rate_mu);
+    RateEntry *e = s->entries;
+    while (e && !(e->prefix == rule->prefix && strcmp(e->ip, ip) == 0)) e = e->next;
+    if (!e) {
+        e = (RateEntry *)calloc(1, sizeof(RateEntry));
+        snprintf(e->ip, sizeof e->ip, "%s", ip);
+        e->prefix = rule->prefix;
+        e->tokens = rule->max;
+        e->last_ms = now;
+        e->next = s->entries;
+        s->entries = e;
+    }
+    int64_t elapsed = now - e->last_ms;
+    if (elapsed > 0) {
+        e->tokens += (double)elapsed * rule->max / (double)rule->window_ms;
+        if (e->tokens > rule->max) e->tokens = rule->max;
+        e->last_ms = now;
+    }
+    if (e->tokens >= 1.0) {
+        e->tokens -= 1.0;
+        allow = 1;
+    }
+    pthread_mutex_unlock(&s->rate_mu);
+    return allow;
 }
 
 void lyn_http_static(LynHttpServer *s, const char *prefix, const char *dir) {
@@ -533,6 +626,11 @@ static void handle_conn(LynHttpServer *s, int fd) {
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
     int one = 1;
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+    char client_ip[64] = "unknown";
+    struct sockaddr_in peer;
+    socklen_t plen = sizeof peer;
+    if (getpeername(fd, (struct sockaddr *)&peer, &plen) == 0)
+        inet_ntop(AF_INET, &peer.sin_addr, client_ip, sizeof client_ip);
     for (int round = 0; round < 200; round++) {
         LynHttpRequest req;
         memset(&req, 0, sizeof req);
@@ -546,13 +644,16 @@ static void handle_conn(LynHttpServer *s, int fd) {
         if (strcmp(req.method, "HTTP/1.0") == 0) keep = 0;
 
         LynHttpResponse *resp = NULL;
-        if (strcmp(req.method, "OPTIONS") == 0) {
+        if (!rate_allow(s, client_ip, req.path)) {
+            resp = error_response(429, "rate_limited");
+            resp_header_c(resp, "Retry-After", "1");
+        } else if (strcmp(req.method, "OPTIONS") == 0) {
             resp = resp_new(204, "text/plain", NULL);
             lyn_http_cors(resp, NULL);
         } else {
             Route *r = match_route(s, &req);
             if (r) {
-                resp = r->handler(&req);
+                resp = r->henv ? r->henv(r->env, &req) : r->handler(&req);
             } else {
                 resp = serve_static(s, &req);
                 if (!resp) resp = error_response(404, "not_found");
