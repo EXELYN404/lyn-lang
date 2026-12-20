@@ -2,10 +2,14 @@
   "name": "lyn-language",
   "displayName": "Lyn",
   "description": "Syntax highlighting, contracts, and .lyn file icons for the Lyn language.",
-  "version": "1.0.1",
+  "version": "1.0.3",
   "publisher": "Exelyn-Research",
   "license": "Apache-2.0",
-  "icon": "assets/logo.svg",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Exelyn-Research/lyn-lang"
+  },
+  "icon": "assets/logo.png",
   "engines": {
     "vscode": "^1.80.0"
   },

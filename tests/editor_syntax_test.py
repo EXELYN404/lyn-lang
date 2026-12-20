@@ -19,6 +19,7 @@ REQUIRED = [
     "editors/vscode/syntaxes/lyn.tmLanguage.json",
     "editors/vscode/fileicons/lyn-icon-theme.json",
     "editors/vscode/assets/logo.svg",
+    "editors/vscode/assets/logo.png",
     "editors/mime/lyn-mime.xml",
     ".gitattributes",
 ]
@@ -51,6 +52,11 @@ def validate_static():
                               encoding="utf-8"))
     if manifest["contributes"]["languages"][0]["id"] != "lyn":
         return fail("VS Code manifest does not contribute the lyn language")
+    if manifest.get("icon") != "assets/logo.png":
+        return fail("VS Code manifest does not reference the PNG icon")
+    with open(os.path.join(ROOT, "editors/vscode/assets/logo.png"), "rb") as f:
+        if f.read(8) != b"\x89PNG\r\n\x1a\n":
+            return fail("VS Code icon is not a PNG")
     icon_theme = json.load(open(os.path.join(ROOT, "editors/vscode/fileicons/lyn-icon-theme.json"),
                                 encoding="utf-8"))
     if icon_theme["fileExtensions"].get("lyn") != "_lyn":

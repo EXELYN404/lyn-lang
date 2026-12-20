@@ -80,6 +80,8 @@ official `assets/logo.svg` as the `.lyn` file icon. Optional editors and desktop
 utilities are skipped when they are not present; the compiler installation never
 fails because of them.
 
+Download `lyn-lang-1.0.3.vsix` from the [v1.0.3 release](https://github.com/Exelyn-Research/lyn-lang/releases/download/v1.0.3/lyn-lang-1.0.3.vsix) and install it with `code --install-extension lyn-lang-1.0.3.vsix`.
+
 | Editor | Installed support |
 | --- | --- |
 | GNU nano | `lyn.nanorc`, included from `~/.nanorc` when nano is available |
