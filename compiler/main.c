@@ -692,7 +692,7 @@ static const char *INIT_AGENTS_A =
     "\n"
     "[![Lyn](https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/main/assets/logo.svg)](https://github.com/Exelyn-Research/lyn-lang)\n"
     "\n"
-    "Maintained by **Exelyn-Research** <research@exelyn.dev>.\n"
+    "Maintained by **Exelyn-Research** <gegenasrul@gmail.com>.\n"
     "\n"
     "This project is written in **Lyn** (`.lyn`, compiler `lyn`). Lyn compiles to\n"
     "native binaries through C99. Write Lyn, never C.\n"
