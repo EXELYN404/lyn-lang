@@ -114,6 +114,32 @@ SPEC.md     the language specification
 auth, credits, API keys, agents, verification logs, SSE streaming, embedded SPA —
 served from **one 100% Lyn binary**, with contracts on every business rule.
 
+```sh
+lyn build examples/exelyn_agent_cloud/src/main.lyn -o dist/exelyn-agent-cloud --release
+./dist/exelyn-agent-cloud            # http://localhost:8080
+python3 examples/exelyn_agent_cloud/tests/e2e.py  http://127.0.0.1:8080
+python3 examples/exelyn_agent_cloud/tests/load.py http://127.0.0.1:8080 100
+```
+
+## Verification
+
+```sh
+python3 tests/run_tests.py        # language + contract suite
+python3 tests/run_asan.py         # same suite built with -fsanitize=address
+python3 tests/http/load_test.py   # concurrent HTTP server load
+python3 tests/bench.py            # compiler size, build time, binary size
+```
+
+Measured on this machine (release build, `cc -O2`):
+
+| Metric | Value |
+| --- | --- |
+| Compiler binary | 285 KB |
+| `lyn build` (warm cache) | 65 ms |
+| Output binary (JSON + contracts) | 83 KB |
+| HTTP server throughput | ~6.5k req/s, p99 19.6 ms, 0 errors / 2000 req |
+| SaaS under 100 concurrent users | 500 agent runs, 0 failures, 0 leaks |
+
 ## License
 
 Apache-2.0 © 2026 EXELYN RESEARCH

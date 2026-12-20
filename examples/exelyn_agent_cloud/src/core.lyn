@@ -1,0 +1,85 @@
+// Exelyn Agent Cloud — core domain model with contract-verified invariants.
+import std.io
+import std.json
+import std.crypto
+import std.db
+import std.http
+import std.time
+
+struct User {
+    id: str
+    email: str
+    name: str
+    credits: int = 100
+    invariant credits >= 0
+}
+
+struct AgentSpec {
+    id: str
+    owner: str
+    name: str
+    model: str = "lyn-verify-1"
+    tokens_used: int = 0
+    invariant tokens_used >= 0
+}
+
+struct ApiKeyRecord {
+    id: str
+    owner: str
+    label: str
+    quota: int = 1000
+    invariant quota >= 0
+}
+
+// ---------------------------------------------------------------- credits --
+fn charge_credits(balance: int, cost: int) -> Result<int>
+    requires cost > 0
+    requires balance >= cost
+    ensures result >= 0
+{
+    return ok(balance - cost)
+}
+
+fn refund_credits(balance: int, amount: int) -> Result<int>
+    requires amount > 0
+    requires amount <= 100000
+    ensures result > old(balance)
+{
+    return ok(balance + amount)
+}
+
+// ------------------------------------------------------------------ auth ---
+fn hash_password(password: str, salt: str) -> str
+    requires password.len() >= 1
+{
+    return crypto.sha256(salt + ":" + password)
+}
+
+fn make_session_token() -> str
+    ensures result.len() == 48
+{
+    return crypto.random_token(48)
+}
+
+fn make_api_key() -> str
+    ensures result.starts_with("lyn_sk_")
+{
+    return "lyn_sk_" + crypto.random_token(32)
+}
+
+// ------------------------------------------------------------------- util --
+fn json_str_field(o: Json, key: str) -> str {
+    return json.get_str(o, key).unwrap_or("")
+}
+
+fn json_int_field(o: Json, key: str) -> int {
+    return json.get_int(o, key).unwrap_or(0)
+}
+
+fn err_body(code: str, message: str) -> Response {
+    return http.json(400, r#"{"error":""# + code + r#"","message":""# + message + r#""}"#)
+}
+
+fn ok_body(payload: str) -> Response {
+    return http.json(200, payload)
+}

@@ -121,13 +121,39 @@ fn transfer_credits(balance: int, amount: int) -> Result<int>
 
 * `requires` — precondition, evaluated on entry.
 * `ensures` — postcondition, evaluated before every `return`; `result` binds the
-  returned value. `old(expr)` is not supported in v1.
+  returned value, and `old(expr)` re-reads a parameter or module global as it was
+  on entry (snapshotted once, retained for the call).
 * `invariant` — struct predicate over fields, enforced after construction and
   after each field assignment on that struct.
 * Contract expressions are `bool`, may reference parameters (and `result` in
   `ensures`), `const`s, and struct fields.
 * A function whose body never returns on some path and has a non-`void` return
   type is a compile error (`E3010 missing_return`).
+
+### Module-level state
+
+`let` and `let mut` are also allowed at the top level. Module globals are
+initialised once at start-up, in declaration order, before `main` runs; `let`
+globals are read-only after that, `let mut` globals are writable from any
+function. They are lowered to `g_<name>` in the generated C and follow the same
+ARC rules as locals.
+
+```lyn
+let mut boot_ms: int = time.now_ms()
+let mut log_seq: int = 0
+
+fn next_seq() -> int
+    ensures result > 0
+{
+    log_seq = log_seq + 1
+    return log_seq
+}
+```
+
+Contracts are proof guards, not input validation: a violated `requires` aborts
+the process with a structured panic. Validate untrusted input at the boundary
+(a request handler, a CLI argument) and let the contract document what the
+function is allowed to assume.
 
 ---
 
@@ -172,11 +198,18 @@ Arms are blocks `{ … }` or single expressions.
 | field | `key.quota` |
 | index | `list[0]`, `m["k"]` |
 | unary | `-x`, `!ok` |
-| binary | `a + b`, `a && b`, `a == b` |
+| binary | `a + b`, `a && b`, `a == b` (`&&` and `||` short-circuit) |
 | pipeline | `data \|> filter(positive) \|> map(double)` |
 | lambda | `\|x: int\| x * 2` (non-capturing) |
 | error propagation | `let user = db.get_user(id)?` |
 | ternary-free | use `if` expressions: `let n = if ok { 1 } else { 0 }` |
+
+**Higher-order list methods** take a *one-parameter* lambda:
+`xs.filter(|x| x > 0)`, `xs.map(|x| x.name)`, `xs.for_each(|x| io.println(x))`,
+`xs.sort_by(|x| key)`. `sort_by` is a **key extractor**, not a comparator:
+each element is projected to an int or float and the list is sorted ascending.
+Sort descending by negating the key (`xs.sort_by(|x| 0 - x.score)`). A lambda
+with the wrong arity is rejected with `E3024 bad_lambda_arity`.
 
 **Pipeline semantics:** `value |> f(a, b)` ≡ `f(value, a, b)`; the piped value
 becomes the **first** argument. Chains associate left.
@@ -251,6 +284,9 @@ compaction. Records are JSON objects keyed by `id`.
 `req.method`, `req.path`, `req.body`, `req.header(name) -> str`,
 `req.query(name) -> Option<str>`, `req.param(name) -> Option<str>`
 `http.cors(resp, origin)`
+
+### `std.time`
+`time.now_ms() -> int` — milliseconds since the Unix epoch.
 
 ### `std.ai`
 `ai.tool(name, description, params: Json) -> Json` — JSON-schema tool descriptor
