@@ -47,6 +47,22 @@ find_install_dir() {
     return 1
 }
 
+resolve_tag() {
+    if [ "$VERSION" != "latest" ]; then
+        printf '%s\n' "$VERSION"
+        return 0
+    fi
+    meta="$TMP_DIR/release.json"
+    if download "https://api.github.com/repos/$REPO/releases/latest" "$meta" 2>/dev/null; then
+        tag=$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$meta" | head -n 1)
+        if [ -n "$tag" ]; then
+            printf '%s\n' "$tag"
+            return 0
+        fi
+    fi
+    printf 'v1.0.0\n'
+}
+
 script_dir=$(CDPATH= cd "$(dirname "$0")" 2>/dev/null && pwd || pwd)
 
 # Mode B: local checkout or extracted tarball.
@@ -67,10 +83,9 @@ else
     if [ "$os" = "Linux" ] && [ "$arch" = "x86_64" ]; then
         if [ -n "${LYN_RELEASE_URL:-}" ]; then
             url="$LYN_RELEASE_URL"
-        elif [ "$VERSION" = "latest" ]; then
-            url="https://github.com/$REPO/releases/latest/download/$ASSET"
         else
-            url="https://github.com/$REPO/releases/download/$VERSION/$ASSET"
+            tag=$(resolve_tag)
+            url="https://github.com/$REPO/releases/download/$tag/$ASSET?raw=1"
         fi
         archive="$TMP_DIR/$ASSET"
         if download "$url" "$archive" 2>/dev/null && tar -xzf "$archive" -C "$TMP_DIR" 2>/dev/null; then
