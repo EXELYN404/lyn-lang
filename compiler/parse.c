@@ -238,7 +238,13 @@ static Type *parse_type(P *p) {
     else if (strcmp(name, "HttpResponse") == 0 || strcmp(name, "Response") == 0)
         t = mk_type(p, TY_HTTPRESP, name, NULL, NULL);
     else if (strcmp(name, "Fn") == 0) t = mk_type(p, TY_FN, name, NULL, NULL);
-    else if (strcmp(name, "List") == 0) {
+    else if (strcmp(name, "Task") == 0) t = mk_type(p, TY_TASK, name, NULL, NULL);
+    else if (strcmp(name, "Channel") == 0) {
+        expect(p, TK_LT, "`<`");
+        Type *a = parse_type(p);
+        expect(p, TK_GT, "`>`");
+        t = mk_type(p, TY_CHANNEL, name, a, NULL);
+    } else if (strcmp(name, "List") == 0) {
         expect(p, TK_LT, "`<`");
         Type *a = parse_type(p);
         expect(p, TK_GT, "`>`");
@@ -358,6 +364,14 @@ static Expr *parse_primary(P *p) {
             e->rhs = parse_expr(p);
             return e;
         }
+        case TK_OR: {
+            /* || expr — zero-parameter lambda (spawn workers). */
+            Expr *e = new_expr(p, EX_LAMBDA, line, col);
+            next(p);
+            e->nlparams = 0;
+            e->rhs = parse_expr(p);
+            return e;
+        }
         case TK_IF: {
             Expr *e = new_expr(p, EX_IF, line, col);
             next(p);
@@ -387,6 +401,21 @@ static Expr *parse_primary(P *p) {
             const char *name = p->cur.s;
             int is_struct_name = name[0] >= 'A' && name[0] <= 'Z';
             next(p);
+            if (!strcmp(name, "chan") && p->cur.k == TK_LT) {
+                next(p);
+                Type *elem = parse_type(p);
+                expect(p, TK_GT, "`>`");
+                expect(p, TK_LPAREN, "`(`");
+                Expr *cap = parse_expr(p);
+                expect(p, TK_RPAREN, "`)`");
+                Expr *e = new_expr(p, EX_CALL, line, col);
+                e->name = "chan";
+                e->nargs = 1;
+                e->args = (Expr **)arena_alloc(p->a, sizeof(Expr *));
+                e->args[0] = cap;
+                e->generic = elem;
+                return e;
+            }
             if (p->allow_struct_lit && p->cur.k == TK_LBRACE && is_struct_name) {
                 Expr *e = new_expr(p, EX_STRUCTLIT, line, col);
                 e->name = name;

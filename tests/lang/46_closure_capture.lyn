@@ -1,0 +1,14 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: 3
+// STDOUT: 13
+import std.io
+
+fn main() -> int {
+    let base = 10
+    let xs = [1, 2, 3]
+    let ys = map(xs, |x: int| x + base)
+    io.println(len(ys))
+    io.println(ys[2])
+    return 0
+}

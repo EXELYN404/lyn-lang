@@ -1,6 +1,7 @@
 /* main.c — the Lyn 1.0.1 `lyn` command line driver. */
 #include "lyn.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <limits.h>
 #include <sys/stat.h>
@@ -20,11 +21,13 @@ static void usage(void) {
     printf("usage:\n");
     printf("  lyn init <project>            scaffold lyn.toml, src/main.lyn, src/util.lyn, AGENTS.md\n");
     printf("  lyn run <file.lyn> [-- args]  compile and execute\n");
-    printf("  lyn build <file.lyn> [-o out] [--release] [--asan] [--ubsan]\n");
-    printf("  lyn verify <file.lyn> [--ai-json]\n");
+    printf("  lyn build <file.lyn> [-o out] [--release] [--asan] [--ubsan] [--prove]\n");
+    printf("  lyn verify <file.lyn> [--ai-json] [--prove]\n");
     printf("  lyn fmt <file.lyn> [--check]  deterministic formatter\n");
     printf("  lyn doc [--ai]                reference for humans and LLM agents\n");
     printf("  lyn doctor                    check LYN_HOME, compiler and sanitizers\n");
+    printf("  lyn add <git-url>[@tag]       content-addressed dependency install\n");
+    printf("  lyn fetch                     restore dependencies from lyn.toml\n");
     printf("  lyn version\n");
 }
 
@@ -33,6 +36,11 @@ static char g_home[PATH_MAX];
 static char g_home_src[32];
 static char g_runtime_dir[PATH_MAX];
 static char g_std_dir[PATH_MAX];
+static int g_offline = 0;
+static int g_prove = 0;
+static const char *pkg_root(void);
+static int pkg_resolve(const char *name, char *out, size_t cap);
+static int pkg_verify_offline(void);
 
 static int is_dir(const char *p) {
     struct stat st;
@@ -204,6 +212,13 @@ static int materialize_runtime(const char *dir) {
 }
 
 /* Compiles the runtime sources into .o files inside dir (cached). */
+static int curl_available(void) {
+    if (system("pkg-config --exists libcurl >/dev/null 2>&1") == 0) return 1;
+    if (access("/usr/include/x86_64-linux-gnu/curl/curl.h", R_OK) == 0) return 1;
+    if (access("/usr/include/curl/curl.h", R_OK) == 0) return 1;
+    return 0;
+}
+
 static int build_runtime_objects(const char *dir, const char *srcdir, const char *cc,
                                  int asan, int ubsan, char *objs, size_t objcap) {
     char cmd[PATH_MAX * 8];
@@ -228,8 +243,9 @@ static int build_runtime_objects(const char *dir, const char *srcdir, const char
                               : asan ? " -fsanitize=address -g"
                               : ubsan ? " -fsanitize=undefined -g" : "";
             snprintf(cmd, sizeof cmd,
-                     "%s -std=c11 -D_GNU_SOURCE -O2 -w%s -I %s -c %s -o %s", cc,
-                     san, dir, src, obj);
+                     "%s -std=c11 -D_GNU_SOURCE -O2 -w%s -I %s "
+                     "-I /usr/include/x86_64-linux-gnu -c %s -o %s",
+                     cc, san, dir, src, obj);
             if (getenv("LYN_DEBUG")) fprintf(stderr, "lyn: %s\n", cmd);
             if (run_cmd((char *const[]){"/bin/sh", "-c", cmd, NULL}) != 0) return -1;
         }
@@ -316,7 +332,7 @@ static int resolve_local_import(const char *importer, const char *name, char *ou
             }
         }
     }
-    return 0;
+    return pkg_resolve(name, out, cap);
 }
 
 static void merge_program(Arena *a, Diags *d, Program *dst, Program *src) {
@@ -399,6 +415,39 @@ static void merge_program(Arena *a, Diags *d, Program *dst, Program *src) {
     }
 }
 
+static const char *pkg_prefix_for_path(Arena *a, const char *path) {
+    const char *p = strstr(path, "/pkg/");
+    if (!p) return NULL;
+    p += 5;
+    char name[128];
+    size_t j = 0;
+    for (; p[j] && p[j] != '/'; j++)
+        if (j + 1 < sizeof name) name[j] = p[j];
+    name[j < sizeof name ? j : sizeof name - 1] = 0;
+    for (size_t i = 0; name[i]; i++)
+        if (!((name[i] >= 'a' && name[i] <= 'z') ||
+              (name[i] >= 'A' && name[i] <= 'Z') ||
+              (name[i] >= '0' && name[i] <= '9')))
+            name[i] = '_';
+    return arena_printf(a, "pkg_%s_", name);
+}
+
+static void pkg_assign_cnames(Arena *a, Program *p) {
+    if (!p->pkg_prefix) return;
+    for (int i = 0; i < p->nfns; i++)
+        if (!p->fns[i]->cname)
+            p->fns[i]->cname = arena_printf(a, "%s%s", p->pkg_prefix,
+                                            p->fns[i]->name);
+    for (int i = 0; i < p->nstructs; i++)
+        if (!p->structs[i]->cname)
+            p->structs[i]->cname = arena_printf(a, "%s%s", p->pkg_prefix,
+                                                p->structs[i]->name);
+    for (int i = 0; i < p->nconsts; i++)
+        if (!p->consts[i]->cname)
+            p->consts[i]->cname = arena_printf(a, "%s%s", p->pkg_prefix,
+                                               p->consts[i]->name);
+}
+
 static int load_one(Arena *a, Diags *d, Mods *mods, const char *path) {
     char canon[PATH_MAX];
     if (!realpath(path, canon)) copy_path(canon, sizeof canon, path);
@@ -414,6 +463,8 @@ static int load_one(Arena *a, Diags *d, Mods *mods, const char *path) {
     }
     Program *prog = parse_program(a, d, arena_strdup(a, canon), src, len);
     free(src);
+    prog->pkg_prefix = pkg_prefix_for_path(a, canon);
+    pkg_assign_cnames(a, prog);
     idx = mod_add(mods, arena_strdup(a, canon), prog);
     int nimp = prog->nimports;
     for (int i = 0; i < nimp; i++) {
@@ -469,7 +520,7 @@ static int compile_file(const char *path, Compile *out, int want_code,
     return out->diags.errors == 0 ? 0 : 2;
 }
 
-static int cmd_verify(const char *path, int ai_json) {
+static int cmd_verify(const char *path, int ai_json, int prove) {
     Compile c;
     int rc = compile_file(path, &c, 0, 1);
     if (ai_json) {
@@ -480,13 +531,23 @@ static int cmd_verify(const char *path, int ai_json) {
             printf("lyn: verified %s — %d error(s), %d warning(s)\n", path,
                    c.diags.errors, c.diags.warnings);
     }
+    if (rc == 0 && prove) {
+        int prc = prove_program(&c.arena, c.prog, ai_json);
+        if (prc != 0) rc = prc;
+    }
     return rc;
 }
 
 static int cmd_build(const char *path, const char *outpath, int release, int asan,
                      int ubsan) {
+    if (g_offline && pkg_verify_offline() != 0) return 1;
     Compile c;
     int rc = compile_file(path, &c, 1, 1);
+    if (rc == 0 && g_prove) {
+        int prc = prove_program(&c.arena, c.prog, 0);
+        if (prc != 0) return prc;
+        c.c_code = gen_program(&c.arena, c.prog, &c.diags);
+    }
     if (rc != 0) {
         diags_print_human(&c.diags, path);
         return rc;
@@ -534,10 +595,12 @@ static int cmd_build(const char *path, const char *outpath, int release, int asa
     const char *san = asan && ubsan ? "-fsanitize=address,undefined -g "
                       : asan ? "-fsanitize=address -g "
                       : ubsan ? "-fsanitize=undefined -g " : "";
+    const char *curl_libs = curl_available() ? " -lcurl -lssl -lcrypto" : "";
     snprintf(cmd, sizeof cmd, "%s -std=c11 -D_GNU_SOURCE %s%s -I %s %s%s %s %s -o %s "
-                              "-lpthread -lm",
+                              "-lpthread -lm%s",
              cc, release ? "-O2 -s " : "-O1 -g ", san,
-             rt_dir, srcdir ? "-I " : "", srcdir ? srcdir : "", cpath, objs, out);
+             rt_dir, srcdir ? "-I " : "", srcdir ? srcdir : "", cpath, objs, out,
+             curl_libs);
     if (getenv("LYN_DEBUG")) fprintf(stderr, "lyn link: %s\n", cmd);
     int brc = run_cmd((char *const[]){"/bin/sh", "-c", cmd, NULL});
     if (getenv("LYN_KEEP_C")) fprintf(stderr, "lyn: generated C kept at %s\n", cpath);
@@ -621,7 +684,7 @@ static const char *INIT_UTIL =
     "    return \"hello, \" + name + \" from Lyn\"\n"
     "}\n";
 
-static const char *INIT_AGENTS =
+static const char *INIT_AGENTS_A =
     "# AGENTS.md — writing Lyn\n"
     "\n"
     "[![Lyn](https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/main/assets/logo.svg)](https://github.com/Exelyn-Research/lyn-lang)\n"
@@ -709,6 +772,34 @@ static const char *INIT_AGENTS =
     "`srv.rate_limit(\"/api/playground\", 30, 60)` installs a thread-safe token\n"
     "bucket for every path with that prefix. Rejected requests receive HTTP 429\n"
     "with `Retry-After: 1`.\n"
+    "\n";
+
+static const char *INIT_AGENTS_B =
+    "## Concurrency and HTTP client\n"
+    "\n"
+    "`Channel<T>` is a bounded MPMC channel: `ch.send(v)`, `ch.recv()`,\n"
+    "`ch.close()`, `ch.len()`. `spawn(|| expr)` returns a `Task`; `await(t)` and\n"
+    "`t.join()` wait for it. Captured locals are ARC-retained for the task.\n"
+    "\n"
+    "Outbound HTTP lives in `std.net.http`: `http.get(url, headers)`,\n"
+    "`http.post(url, body, headers)`, `http.stream_post(url, body, headers, cb)`,\n"
+    "`http.set_timeout(ms)`. Responses expose `status()`, `text()`, `header(k)`.\n"
+    "\n"
+    "## Packages\n"
+    "\n"
+    "`lyn add <git-url>[@tag]` clones a dependency into a content-addressed cache,\n"
+    "records `lyn.lock` (commit + SHA-256 tree hash), and adds it to `lyn.toml`.\n"
+    "`lyn fetch` restores a cache from `lyn.toml`; `lyn build --offline` refuses a\n"
+    "cache whose tree hash no longer matches the lock. Import a package by name:\n"
+    "`import my_package`.\n"
+    "\n"
+    "## Proofs\n"
+    "\n"
+    "`lyn verify src/main.lyn --prove` translates integer/boolean `requires`,\n"
+    "`ensures`, `old(x)` and `result` into SMT-LIB2, asks Z3, and reports PROVEN\n"
+    "or a counterexample model. A proven denominator lets the C99 emitter use a\n"
+    "bare `/` with no trap check. `--prove --ai-json` adds a machine-readable\n"
+    "proof object after the diagnostics document.\n"
     "\n"
     "## Diagnostics\n"
     "\n"
@@ -723,6 +814,14 @@ static const char *INIT_AGENTS =
     "`std.io` `std.fs` `std.json` `std.crypto` `std.db.sqlite` `std.net.http`\n"
     "`std.ai`. Run `lyn doc --ai` for exact signatures.\n";
 
+static int append_file(const char *path, const char *data, size_t len) {
+    FILE *f = fopen(path, "ab");
+    if (!f) return -1;
+    size_t n = fwrite(data, 1, len, f);
+    fclose(f);
+    return n == len ? 0 : -1;
+}
+
 static int cmd_init(const char *dir) {
     char path[1024];
     if (mkdir_p(dir) != 0) {
@@ -732,7 +831,8 @@ static int cmd_init(const char *dir) {
     snprintf(path, sizeof path, "%s/lyn.toml", dir);
     const char *toml = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
                        "authors = [\"Exelyn-Research\"]\nlicense = \"Apache-2.0\"\n\n"
-                       "[build]\nopt = \"O2\"\ncc = \"cc\"\n";
+                       "[build]\nopt = \"O2\"\ncc = \"cc\"\n\n"
+                       "[dependencies]\n";
     write_file(path, toml, strlen(toml));
     char src[1024];
     snprintf(src, sizeof src, "%s/src", dir);
@@ -742,7 +842,8 @@ static int cmd_init(const char *dir) {
     snprintf(path, sizeof path, "%s/src/util.lyn", dir);
     write_file(path, INIT_UTIL, strlen(INIT_UTIL));
     snprintf(path, sizeof path, "%s/AGENTS.md", dir);
-    write_file(path, INIT_AGENTS, strlen(INIT_AGENTS));
+    write_file(path, INIT_AGENTS_A, strlen(INIT_AGENTS_A));
+    append_file(path, INIT_AGENTS_B, strlen(INIT_AGENTS_B));
     printf("lyn: created %s (lyn.toml, src/main.lyn, src/util.lyn, AGENTS.md)\n",
            dir);
     printf("next: lyn run %s/src/main.lyn\n", dir);
@@ -754,7 +855,7 @@ static int cmd_doc(int ai) {
     printf("LYN %s — %s reference\n\n", LYN_VERSION,
            ai ? "token-efficient AI agent" : "compact");
     printf("TYPES      int float str bool void List<T> Map<K,V> Option<T> Result<T> Json Db\n");
-    printf("           HttpServer HttpRequest HttpResponse + structs\n");
+    printf("           Channel<T> Task HttpServer HttpRequest HttpResponse + structs\n");
     printf("DECL       import std.io | import util | const N: int = 1\n");
     printf("           struct S { f: T = default  invariant expr }\n");
     printf("           fn f(a: T) -> U requires C ensures C { ... }\n");
@@ -762,14 +863,18 @@ static int cmd_doc(int ai) {
     printf("           for v in list | for i in 0..n | match e { p => {..} } | return | break | continue\n");
     printf("EXPR       \"a {x} b\" | [1,2] | S { f: 1 } | f(a) | x.m(a) | x.f | x[i] |\n");
     printf("           -x | !b | a+b | a==b | a && b | data |> f(a) | |x: int| x*2 | r?\n");
+    printf("           chan<T>(n) | spawn(|| expr) | await(task) | task.join()\n");
     printf("CLOSURE    lambdas annotate params and capture outer locals by value with ARC:\n");
     printf("           let bonus = 7  map(xs, |x: int| x + bonus)\n");
     printf("           route handlers: srv.get(\"/x\", |req: Request| http.text(200, \"ok\"))\n");
     printf("MODULES    import util -> util.lyn beside the file (or src/util.lyn, app.util)\n");
     printf("           declarations merge into one namespace; duplicate names -> E3009\n");
     printf("CONTRACT   requires (caller)  ensures (callee, binds result)  old(x)  invariant\n");
+    printf("CONCURRENCY Channel<T>: send(v)->bool recv()->Option<T> close() len() is_empty()\n");
+    printf("            spawn(lambda)->Task; await(task)->int; Task.join()->int\n");
     printf("RATE       srv.rate_limit(prefix, max_requests, window_sec) -> 429 + Retry-After\n");
-    printf("CLI        lyn init P | lyn run F | lyn build F -o B --release | lyn verify F --ai-json\n");
+    printf("CLI        lyn init P | lyn run F | lyn build F -o B --release [--offline]\n");
+    printf("           lyn verify F --ai-json [--prove] | lyn add URL[@tag] | lyn fetch\n");
     printf("           lyn fmt F | lyn doc --ai | lyn doctor\n\n");
     printf("std.io     io.print(v) io.println(v) io.eprintln(v) io.read_line()->Option<str>\n");
     printf("           io.args()->List<str> io.env(k)->Option<str> io.exit(n)\n");
@@ -791,9 +896,13 @@ static int cmd_doc(int ai) {
     printf("           http.json(code,body) http.text http.html http.redirect http.sse(events)\n");
     printf("           req.method req.path req.body req.header(n) req.query(n) req.param(n)\n");
     printf("           HttpResponse.new() res.status(n) res.header(k,v) res.json(b) res.html(b)\n");
+    printf("           client: http.get(url,h)->Result<HttpResponse> http.post(url,b,h)\n");
+    printf("           http.stream_post(url,b,h,|chunk: str| bool)->Result<int>\n");
+    printf("           http.set_timeout(ms); res.status() res.text() res.header(k)\n");
     printf("std.ai     ai.tool(name,desc,params) ai.call(name,args) ai.result(name,ok,out)\n");
     printf("           ai.validate_args(args,required) ai.extract_json(text) ai.repair(diag)\n");
     printf("BUILTINS   len(x) filter(l,f) map(l,f) reduce(l,init,f) sort_by(l,f) any/all(l,f)\n");
+    printf("           spawn(f) await(t) chan<T>(n)\n");
     printf("           sum(l) join(l,sep) range(a,b) ok(v) err(m) some(v) none() int/float/str/bool(x)\n");
     printf("METHODS    str: len upper lower trim replace split contains starts_with ends_with\n");
     printf("             index_of slice substr repeat char_at to_int to_float is_empty\n");
@@ -861,9 +970,434 @@ static int cmd_doctor(void) {
     }
     int asan = have ? asan_supported(cc) : 0;
     printf("  AddressSanitizer : %s\n", asan ? "supported" : "unavailable");
+    printf("  libcurl/TLS      : %s\n", curl_available() ? "available" : "unavailable (outbound http disabled)");
+    char z3[PATH_MAX];
+    int have_z3 = find_in_path("z3", z3, sizeof z3);
+    printf("  Z3 SMT solver    : %s\n", have_z3 ? z3 : "unavailable (--prove falls back)");
     printf("  status           : %s\n",
-           have ? (asan ? "ready" : "ready (ASan unavailable)") : "not ready");
+           have ? (asan && curl_available() && have_z3 ? "ready" : "ready (optional tooling missing)")
+                : "not ready");
     return have ? 0 : 1;
+}
+
+/* ------------------------------------------------------------- packages -- */
+/* A deliberately small content-addressed package cache. No central registry:
+ * a dependency is identified by its Git URL, resolved revision and tree hash. */
+typedef struct {
+    uint32_t h[8];
+    uint64_t bits;
+    unsigned char buf[64];
+    size_t n;
+} Sha256;
+
+static uint32_t rotr32(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
+
+static void sha256_block(Sha256 *s, const unsigned char *p) {
+    static const uint32_t K[64] = {
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b,
+        0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01,
+        0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7,
+        0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc,
+        0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152,
+        0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
+        0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819,
+        0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08,
+        0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f,
+        0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+        0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
+    uint32_t w[64];
+    for (int i = 0; i < 16; i++)
+        w[i] = ((uint32_t)p[i * 4] << 24) | ((uint32_t)p[i * 4 + 1] << 16) |
+               ((uint32_t)p[i * 4 + 2] << 8) | p[i * 4 + 3];
+    for (int i = 16; i < 64; i++) {
+        uint32_t s0 = rotr32(w[i - 15], 7) ^ rotr32(w[i - 15], 18) ^ (w[i - 15] >> 3);
+        uint32_t s1 = rotr32(w[i - 2], 17) ^ rotr32(w[i - 2], 19) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    uint32_t a = s->h[0], b = s->h[1], c = s->h[2], d = s->h[3];
+    uint32_t e = s->h[4], f = s->h[5], g = s->h[6], h = s->h[7];
+    for (int i = 0; i < 64; i++) {
+        uint32_t S1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
+        uint32_t ch = (e & f) ^ (~e & g);
+        uint32_t t1 = h + S1 + ch + K[i] + w[i];
+        uint32_t S0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
+        uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+        uint32_t t2 = S0 + maj;
+        h = g; g = f; f = e; e = d + t1;
+        d = c; c = b; b = a; a = t1 + t2;
+    }
+    s->h[0] += a; s->h[1] += b; s->h[2] += c; s->h[3] += d;
+    s->h[4] += e; s->h[5] += f; s->h[6] += g; s->h[7] += h;
+}
+
+static void sha256_init(Sha256 *s) {
+    s->h[0] = 0x6a09e667; s->h[1] = 0xbb67ae85; s->h[2] = 0x3c6ef372;
+    s->h[3] = 0xa54ff53a; s->h[4] = 0x510e527f; s->h[5] = 0x9b05688c;
+    s->h[6] = 0x1f83d9ab; s->h[7] = 0x5be0cd19;
+    s->bits = 0;
+    s->n = 0;
+}
+
+static void sha256_update(Sha256 *s, const void *data, size_t len) {
+    const unsigned char *p = (const unsigned char *)data;
+    s->bits += (uint64_t)len * 8;
+    while (len) {
+        size_t take = 64 - s->n;
+        if (take > len) take = len;
+        memcpy(s->buf + s->n, p, take);
+        s->n += take;
+        p += take;
+        len -= take;
+        if (s->n == 64) {
+            sha256_block(s, s->buf);
+            s->n = 0;
+        }
+    }
+}
+
+static void sha256_final(Sha256 *s, char out[65]) {
+    uint64_t bits = s->bits;
+    unsigned char pad = 0x80;
+    sha256_update(s, &pad, 1);
+    unsigned char zero = 0;
+    while (s->n != 56) sha256_update(s, &zero, 1);
+    unsigned char len[8];
+    for (int i = 0; i < 8; i++) len[7 - i] = (unsigned char)(bits >> (i * 8));
+    sha256_update(s, len, 8);
+    static const char hex[] = "0123456789abcdef";
+    for (int i = 0; i < 8; i++)
+        for (int j = 0; j < 4; j++) {
+            out[i * 8 + j * 2] = hex[(s->h[i] >> (28 - j * 8)) & 0xf];
+            out[i * 8 + j * 2 + 1] = hex[(s->h[i] >> (24 - j * 8)) & 0xf];
+        }
+    out[64] = 0;
+}
+
+typedef struct {
+    char **items;
+    int n, cap;
+} PathList;
+
+static void pathlist_add(PathList *l, const char *p) {
+    if (l->n == l->cap) {
+        l->cap = l->cap ? l->cap * 2 : 64;
+        l->items = (char **)realloc(l->items, sizeof(char *) * (size_t)l->cap);
+    }
+    l->items[l->n++] = strdup(p);
+}
+
+static int cmp_path(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+static void walk_files(const char *root, const char *rel, PathList *out) {
+    char dir[PATH_MAX];
+    if (*rel) snprintf(dir, sizeof dir, "%s/%s", root, rel);
+    else snprintf(dir, sizeof dir, "%s", root);
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (!strcmp(e->d_name, ".git")) continue;
+        char child[PATH_MAX * 2], relchild[PATH_MAX * 2];
+        snprintf(child, sizeof child, "%s/%s", dir, e->d_name);
+        if (*rel) snprintf(relchild, sizeof relchild, "%s/%s", rel, e->d_name);
+        else snprintf(relchild, sizeof relchild, "%s", e->d_name);
+        struct stat st;
+        if (stat(child, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) walk_files(root, relchild, out);
+        else if (S_ISREG(st.st_mode)) pathlist_add(out, relchild);
+    }
+    closedir(d);
+}
+
+static int pkg_tree_hash(const char *dir, char out[65]) {
+    PathList list;
+    memset(&list, 0, sizeof list);
+    walk_files(dir, "", &list);
+    qsort(list.items, (size_t)list.n, sizeof(char *), cmp_path);
+    Sha256 s;
+    sha256_init(&s);
+    for (int i = 0; i < list.n; i++) {
+        char path[PATH_MAX];
+        snprintf(path, sizeof path, "%s/%s", dir, list.items[i]);
+        size_t len = 0;
+        char *data = read_file(path, &len);
+        sha256_update(&s, list.items[i], strlen(list.items[i]));
+        sha256_update(&s, "\0", 1);
+        if (data) sha256_update(&s, data, len);
+        free(data);
+        free(list.items[i]);
+    }
+    free(list.items);
+    sha256_final(&s, out);
+    return 0;
+}
+
+static void rm_rf(const char *path) {
+    char cmd[PATH_MAX * 2];
+    snprintf(cmd, sizeof cmd, "rm -rf -- '%s'", path);
+    if (system(cmd) != 0) { /* best effort */ }
+}
+
+static const char *pkg_root(void) {
+    static char buf[PATH_MAX];
+    if (buf[0]) return buf;
+    const char *x = getenv("LYN_PKG_DIR");
+    if (x && *x) snprintf(buf, sizeof buf, "%s", x);
+    else {
+        const char *h = getenv("LYN_HOME");
+        if (h && *h) snprintf(buf, sizeof buf, "%s/pkg", h);
+        else {
+            const char *home = getenv("HOME");
+            if (home && *home)
+                snprintf(buf, sizeof buf, "%s/.local/share/lyn/pkg", home);
+            else snprintf(buf, sizeof buf, "/tmp/lyn-pkg");
+        }
+    }
+    if (mkdir_p(buf) != 0) snprintf(buf, sizeof buf, "/tmp/lyn-pkg");
+    mkdir_p(buf);
+    return buf;
+}
+
+static int pkg_find_dir(const char *name, char *out, size_t cap) {
+    DIR *d = opendir(pkg_root());
+    if (!d) return 0;
+    struct dirent *e;
+    size_t n = strlen(name);
+    while ((e = readdir(d)) != NULL) {
+        if (!strncmp(e->d_name, name, n) &&
+            (e->d_name[n] == 0 || e->d_name[n] == '-')) {
+            char full[PATH_MAX * 2];
+            snprintf(full, sizeof full, "%s/%s", pkg_root(), e->d_name);
+            copy_path(out, cap, full);
+            closedir(d);
+            return 1;
+        }
+    }
+    closedir(d);
+    return 0;
+}
+
+static int pkg_resolve(const char *name, char *out, size_t cap) {
+    char dir[PATH_MAX];
+    if (!pkg_find_dir(name, dir, sizeof dir)) return 0;
+    const char *base = strrchr(name, '.');
+    base = base ? base + 1 : name;
+    const char *cands[] = {"src/lib.lyn", "lib.lyn", "src/main.lyn", NULL};
+    for (int i = 0; cands[i]; i++) {
+        char p[PATH_MAX * 2];
+        snprintf(p, sizeof p, "%s/%s", dir, cands[i]);
+        if (is_file(p)) {
+            if (!realpath(p, out)) copy_path(out, cap, p);
+            return 1;
+        }
+    }
+    char p[PATH_MAX * 2];
+    snprintf(p, sizeof p, "%s/src/%s.lyn", dir, base);
+    if (is_file(p)) {
+        if (!realpath(p, out)) copy_path(out, cap, p);
+        return 1;
+    }
+    snprintf(p, sizeof p, "%s/%s.lyn", dir, base);
+    if (is_file(p)) {
+        if (!realpath(p, out)) copy_path(out, cap, p);
+        return 1;
+    }
+    return 0;
+}
+
+static void pkg_name_from_url(const char *url, char *out, size_t cap) {
+    const char *p = strrchr(url, '/');
+    p = p ? p + 1 : url;
+    size_t n = strlen(p);
+    if (n > 4 && !strcmp(p + n - 4, ".git")) n -= 4;
+    if (!n) {
+        snprintf(out, cap, "package");
+        return;
+    }
+    size_t j = 0;
+    for (size_t i = 0; i < n && j + 1 < cap; i++) {
+        char c = p[i];
+        out[j++] = (c == '-' || c == '_' || (c >= 'a' && c <= 'z') ||
+                    (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
+                       ? c : '_';
+    }
+    out[j] = 0;
+}
+
+static int pkg_clone(const char *url, const char *tag, char *tmp, size_t cap) {
+    char full[PATH_MAX * 2];
+    snprintf(full, sizeof full, "%s/.tmp-%d", pkg_root(), (int)getpid());
+    copy_path(tmp, cap, full);
+    rm_rf(tmp);
+    char cmd[PATH_MAX * 3];
+    if (tag && *tag)
+        snprintf(cmd, sizeof cmd, "git clone --depth 1 --branch '%s' -- '%s' '%s'",
+                 tag, url, tmp);
+    else
+        snprintf(cmd, sizeof cmd, "git clone --depth 1 -- '%s' '%s'", url, tmp);
+    return system(cmd) == 0 ? 0 : 1;
+}
+
+static void pkg_rev(const char *dir, char *out, size_t cap) {
+    char cmd[PATH_MAX * 2];
+    snprintf(cmd, sizeof cmd, "git -C '%s' rev-parse HEAD 2>/dev/null", dir);
+    out[0] = 0;
+    FILE *f = popen(cmd, "r");
+    if (!f) return;
+    if (fgets(out, (int)cap, f)) out[strcspn(out, "\n")] = 0;
+    pclose(f);
+}
+
+static void pkg_lock_append(const char *name, const char *url, const char *tag,
+                            const char *rev, const char *hash,
+                            const char *path) {
+    FILE *f = fopen("lyn.lock", "a");
+    if (!f) return;
+    fprintf(f, "[[package]]\nname = \"%s\"\ngit = \"%s\"\n", name, url);
+    if (tag && *tag) fprintf(f, "tag = \"%s\"\n", tag);
+    fprintf(f, "rev = \"%s\"\nhash = \"sha256:%s\"\npath = \"%s\"\n\n", rev,
+            hash, path);
+    fclose(f);
+}
+
+static void pkg_toml_add(const char *name, const char *url, const char *tag) {
+    size_t len = 0;
+    char *src = read_file("lyn.toml", &len);
+    if (!src) return;
+    char needle[256];
+    snprintf(needle, sizeof needle, "%s = {", name);
+    if (!strstr(src, needle)) {
+        Buf b;
+        buf_init(&b);
+        buf_puts(&b, src);
+        if (!strstr(src, "[dependencies]")) buf_puts(&b, "\n[dependencies]\n");
+        if (tag && *tag)
+            buf_printf(&b, "%s = { git = \"%s\", tag = \"%s\" }\n", name, url, tag);
+        else
+            buf_printf(&b, "%s = { git = \"%s\" }\n", name, url);
+        write_file("lyn.toml", b.data, b.len);
+        buf_free(&b);
+    }
+    free(src);
+}
+
+static int pkg_install(const char *name, const char *url, const char *tag,
+                       int write_toml) {
+    char tmp[PATH_MAX], hash[65], rev[128], dest[PATH_MAX * 2];
+    if (pkg_clone(url, tag, tmp, sizeof tmp) != 0) {
+        fprintf(stderr, "lyn: cannot clone %s\n", url);
+        return 1;
+    }
+    pkg_tree_hash(tmp, hash);
+    pkg_rev(tmp, rev, sizeof rev);
+    snprintf(dest, sizeof dest, "%s/%s-%.16s", pkg_root(), name, hash);
+    if (is_dir(dest)) rm_rf(tmp);
+    else if (rename(tmp, dest) != 0) {
+        fprintf(stderr, "lyn: cannot install package into %s\n", dest);
+        rm_rf(tmp);
+        return 1;
+    }
+    pkg_lock_append(name, url, tag, rev, hash, dest);
+    if (write_toml) pkg_toml_add(name, url, tag);
+    printf("lyn: %s %s -> %s\n", name, rev[0] ? rev : "unknown", dest);
+    return 0;
+}
+
+static int cmd_add(const char *spec) {
+    char url[PATH_MAX], tag[256] = "";
+    snprintf(url, sizeof url, "%s", spec);
+    char *at = strrchr(url, '@');
+    if (at && strchr(at, '/') == NULL && at != url) {
+        *at = 0;
+        snprintf(tag, sizeof tag, "%s", at + 1);
+    }
+    char name[128];
+    pkg_name_from_url(url, name, sizeof name);
+    return pkg_install(name, url, tag, 1);
+}
+
+static int pkg_verify_offline(void) {
+    size_t len = 0;
+    char *src = read_file("lyn.lock", &len);
+    if (!src) return 0;
+    int rc = 0;
+    char cur_path[PATH_MAX * 2] = "", cur_hash[65] = "";
+    char *save = NULL;
+    for (char *line = strtok_r(src, "\n", &save); line;
+         line = strtok_r(NULL, "\n", &save)) {
+        if (strstr(line, "[[package]]")) {
+            cur_path[0] = cur_hash[0] = 0;
+            continue;
+        }
+        char *h = strstr(line, "hash = \"sha256:");
+        if (h) {
+            h += 15;
+            char *q = strchr(h, '"');
+            if (q) snprintf(cur_hash, sizeof cur_hash, "%.*s", (int)(q - h), h);
+        }
+        char *p = strstr(line, "path = \"");
+        if (p) {
+            p += 8;
+            char *q = strchr(p, '"');
+            if (q) snprintf(cur_path, sizeof cur_path, "%.*s", (int)(q - p), p);
+            if (cur_path[0] && cur_hash[0]) {
+                char got[65];
+                if (!is_dir(cur_path) || pkg_tree_hash(cur_path, got) != 0 ||
+                    strcmp(got, cur_hash)) {
+                    fprintf(stderr, "lyn: offline verification failed for %s\n",
+                            cur_path);
+                    rc = 1;
+                }
+            }
+        }
+    }
+    free(src);
+    return rc;
+}
+static int cmd_fetch(void) {
+    size_t len = 0;
+    char *src = read_file("lyn.toml", &len);
+    if (!src) {
+        fprintf(stderr, "lyn: lyn.toml not found\n");
+        return 1;
+    }
+    int rc = 0;
+    char *save = NULL;
+    for (char *line = strtok_r(src, "\n", &save); line;
+         line = strtok_r(NULL, "\n", &save)) {
+        char *eq = strstr(line, "= {");
+        char *git = strstr(line, "git = \"");
+        if (!eq || !git) continue;
+        char name[128];
+        size_t n = (size_t)(eq - line);
+        while (n && (line[n - 1] == ' ' || line[n - 1] == '\t')) n--;
+        if (!n || n >= sizeof name) continue;
+        snprintf(name, sizeof name, "%.*s", (int)n, line);
+        git += 7;
+        char *ge = strchr(git, '"');
+        if (!ge) continue;
+        char url[PATH_MAX], tag[256] = "";
+        snprintf(url, sizeof url, "%.*s", (int)(ge - git), git);
+        char *t = strstr(ge, "tag = \"");
+        if (t) {
+            t += 7;
+            char *te = strchr(t, '"');
+            if (te) snprintf(tag, sizeof tag, "%.*s", (int)(te - t), t);
+        }
+        char dir[PATH_MAX];
+        if (!pkg_find_dir(name, dir, sizeof dir)) {
+            if (pkg_install(name, url, tag, 0) != 0) rc = 1;
+        } else {
+            printf("lyn: %s cached at %s\n", name, dir);
+        }
+    }
+    free(src);
+    return rc;
 }
 
 /* ---------------------------------------------------------------- main --- */
@@ -883,6 +1417,14 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (!strcmp(cmd, "doctor")) return cmd_doctor();
+    if (!strcmp(cmd, "add")) {
+        if (argc < 3) {
+            fprintf(stderr, "lyn: add needs a git URL\n");
+            return 1;
+        }
+        return cmd_add(argv[2]);
+    }
+    if (!strcmp(cmd, "fetch")) return cmd_fetch();
     if (!strcmp(cmd, "doc")) {
         int ai = 0;
         for (int i = 2; i < argc; i++)
@@ -901,10 +1443,12 @@ int main(int argc, char **argv) {
             fprintf(stderr, "lyn: verify needs a file\n");
             return 1;
         }
-        int ai = 0;
-        for (int i = 3; i < argc; i++)
+        int ai = 0, prove = 0;
+        for (int i = 3; i < argc; i++) {
             if (!strcmp(argv[i], "--ai-json")) ai = 1;
-        return cmd_verify(argv[2], ai);
+            else if (!strcmp(argv[i], "--prove")) prove = 1;
+        }
+        return cmd_verify(argv[2], ai, prove);
     }
     if (!strcmp(cmd, "build")) {
         if (argc < 3) {
@@ -918,6 +1462,8 @@ int main(int argc, char **argv) {
             else if (!strcmp(argv[i], "--release")) release = 1;
             else if (!strcmp(argv[i], "--asan")) asan = 1;
             else if (!strcmp(argv[i], "--ubsan")) ubsan = 1;
+            else if (!strcmp(argv[i], "--offline")) g_offline = 1;
+            else if (!strcmp(argv[i], "--prove")) g_prove = 1;
         }
         return cmd_build(argv[2], out, release, asan, ubsan);
     }
@@ -935,6 +1481,7 @@ int main(int argc, char **argv) {
             }
             if (!strcmp(argv[i], "--asan")) asan = 1;
             else if (!strcmp(argv[i], "--ubsan")) ubsan = 1;
+            else if (!strcmp(argv[i], "--prove")) g_prove = 1;
         }
         int nargs = sep < argc ? argc - sep - 1 : 0;
         char **args = sep < argc ? &argv[sep + 1] : NULL;

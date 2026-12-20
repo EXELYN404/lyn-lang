@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define LYN_VERSION "1.0.1"
+#define LYN_VERSION "1.0.2"
 
 /* ------------------------------------------------------------- arena ---- */
 typedef struct ArenaBlock {
@@ -179,6 +179,8 @@ typedef enum {
     TY_SERVER,
     TY_HTTPREQ,
     TY_HTTPRESP,
+    TY_CHANNEL,
+    TY_TASK,
     TY_FN,
     TY_ANY
 } TypeKind;
@@ -285,6 +287,8 @@ struct Expr {
     int builtin;      /* codegen id for builtin calls, 0 = user fn */
     int is_builtin;   /* 1 when resolved to a std builtin */
     int owned;        /* cached: expression yields +1 reference */
+    int proven;       /* SMT proved this division cannot trap */
+    Type *generic;    /* explicit generic argument, e.g. chan<T> */
     const char *c_override; /* pre-materialised C expression (codegen) */
 };
 
@@ -355,6 +359,7 @@ typedef struct StructDecl {
     Expr **invs;
     int ninvs;
     int line;
+    const char *cname; /* optional package-namespaced C symbol */
 } StructDecl;
 
 typedef struct FnDecl {
@@ -369,6 +374,7 @@ typedef struct FnDecl {
     int is_extern;
     int returns_on_all_paths;
     int has_result_binding;
+    const char *cname; /* optional package-namespaced C symbol */
 } FnDecl;
 
 typedef struct ConstDecl {
@@ -380,6 +386,7 @@ typedef struct ConstDecl {
     int is_const_int;
     int is_const_float;
     int line;
+    const char *cname; /* optional package-namespaced C symbol */
 } ConstDecl;
 
 typedef struct {
@@ -394,6 +401,7 @@ typedef struct {
     const char **imports;
     int nimports;
     const char *path;
+    const char *pkg_prefix; /* set for content-addressed package modules */
 } Program;
 
 /* ---------------------------------------------------------- resolution --- */
@@ -440,6 +448,7 @@ int type_is_num(Type *t);
 
 /* --------------------------------------------------------------- codegen - */
 char *gen_program(Arena *a, Program *p, Diags *d);
+int prove_program(Arena *a, Program *p, int ai_json);
 
 /* ------------------------------------------------------------- formatter - */
 void fmt_program(Arena *a, Program *p, Buf *out);

@@ -139,6 +139,10 @@ static char *gen_str_parts_expr(G *g, const char *s) {
     return r;
 }
 
+static const char *fn_cname(const FnDecl *f);
+static const char *st_cname(const StructDecl *s);
+static const char *const_cname(const ConstDecl *c);
+
 static const char *ctype(G *g, Type *t) {
     if (!t) return "void";
     switch (t->kind) {
@@ -156,11 +160,25 @@ static const char *ctype(G *g, Type *t) {
         case TY_SERVER: return "LynHttpServer *";
         case TY_HTTPREQ: return "LynHttpRequest *";
         case TY_HTTPRESP: return "LynHttpResponse *";
+        case TY_CHANNEL: return "LynChannel *";
+        case TY_TASK: return "LynTask *";
         case TY_FN: return "LynFn";
         case TY_STRUCT:
-            return arena_printf(g->a, "Lyn_%s *", t->name ? t->name : "Unknown");
+            return arena_printf(g->a, "Lyn_%s *",
+                                t->st ? st_cname(t->st)
+                                      : (t->name ? t->name : "Unknown"));
         default: return "void *";
     }
+}
+
+static const char *fn_cname(const FnDecl *f) {
+    return f && f->cname ? f->cname : (f ? f->name : "?");
+}
+static const char *st_cname(const StructDecl *s) {
+    return s && s->cname ? s->cname : (s ? s->name : "?");
+}
+static const char *const_cname(const ConstDecl *c) {
+    return c && c->cname ? c->cname : (c ? c->name : "?");
 }
 
 static const char *box_call(G *g, Type *t, const char *ce) {
@@ -201,7 +219,9 @@ static char *to_json_expr(G *g, Type *t, const char *ce) {
         case TY_BOOL: return arena_printf(g->a, "lyn_json_bool(%s)", ce);
         case TY_STR: return arena_printf(g->a, "lyn_json_str(%s)", ce);
         case TY_JSON: return arena_printf(g->a, "LYN_RETAIN(%s)", ce);
-        case TY_STRUCT: return arena_printf(g->a, "Lyn_%s__to_json(%s)", t->name, ce);
+        case TY_STRUCT:
+            return arena_printf(g->a, "Lyn_%s__to_json(%s)",
+                                t->st ? st_cname(t->st) : t->name, ce);
         case TY_LIST:
             return arena_printf(g->a, "lyn_list_to_json(%s, %s)", ce,
                                 t->a ? conv_for(g, t->a) : "NULL");
@@ -419,9 +439,13 @@ static char *gen_binary(G *g, Expr *e) {
     char *res;
     if (!strcmp(op, "..")) res = arena_printf(g->a, "lyn_range(%s, %s)", a, b);
     else if (!strcmp(op, "/") && ta && ta->kind == TY_INT && tb && tb->kind == TY_INT)
-        res = arena_printf(g->a, "lyn_div_i(%s, %s, __FILE__, __LINE__)", a, b);
+        res = e->proven ? arena_printf(g->a, "(%s / %s)", a, b)
+                        : arena_printf(g->a, "lyn_div_i(%s, %s, __FILE__, __LINE__)",
+                                       a, b);
     else if (!strcmp(op, "%"))
-        res = arena_printf(g->a, "lyn_mod_i(%s, %s, __FILE__, __LINE__)", a, b);
+        res = e->proven ? arena_printf(g->a, "(%s %% %s)", a, b)
+                        : arena_printf(g->a, "lyn_mod_i(%s, %s, __FILE__, __LINE__)",
+                                       a, b);
     else if ((!strcmp(op, "==") || !strcmp(op, "!=")) && ta && ta->kind == TY_STR)
         res = arena_printf(g->a, "%slyn_str_eq(%s, %s)",
                            !strcmp(op, "==") ? "" : "!", a, b);
@@ -514,7 +538,7 @@ static char *gen_user_call(G *g, Expr *e) {
     }
     Buf call;
     buf_init(&call);
-    buf_printf(&call, "lyn_fn_%s(", e->callee->name);
+    buf_printf(&call, "lyn_fn_%s(", fn_cname(e->callee));
     for (int i = 0; i < e->nargs && i < 32; i++) {
         if (i) buf_puts(&call, ", ");
         buf_puts(&call, args[i]);
@@ -586,12 +610,14 @@ static char *gen_lambda(G *g, Expr *e) {
     g->scope = NULL;
     g->indent = 1;
     gscope_push(g);
-    buf_printf(g->cur, "static LYN_UNUSED LynValue %s(void *__env, ", name);
+    buf_printf(g->cur, "static LYN_UNUSED LynValue %s(void *__env", name);
+    if (e->nlparams == 0) buf_puts(g->cur, ", LynValue __p0");
     for (int i = 0; i < e->nlparams; i++) {
-        if (i) buf_puts(g->cur, ", ");
+        buf_puts(g->cur, ", ");
         buf_printf(g->cur, "LynValue __p%d", i);
     }
     buf_puts(g->cur, ") {\n");
+    if (e->nlparams == 0) buf_puts(g->cur, "  (void)__p0;\n");
     if (envname) {
         buf_printf(g->cur, "  %s *__e = (%s *)__env;\n", envname, envname);
         for (int i = 0; i < e->ncaps; i++) {
@@ -723,11 +749,13 @@ static char *gen_expr(G *g, Expr *e) {
             if (e->var && e->var->is_global)
                 return arena_printf(g->a, "g_%s", e->name);
             if (e->var) return arena_printf(g->a, "%s", local_name(g, e->name));
-            if (e->callee) return arena_printf(g->a, "(void *)lyn_fn_%s", e->name);
+            if (e->callee) return arena_printf(g->a, "(void *)lyn_fn_%s",
+                                               fn_cname(e->callee));
             for (int i = 0; i < g->p->nconsts; i++)
                 if (!strcmp(g->p->consts[i]->name, e->name)) {
                     if (g->p->consts[i]->ty->kind == TY_STR)
-                        return arena_printf(g->a, "lyn_const_%s()", e->name);
+                        return arena_printf(g->a, "lyn_const_%s()",
+                                            const_cname(g->p->consts[i]));
                     break;
                 }
             return arena_printf(g->a, "lyn_const_%s", e->name);
@@ -827,7 +855,7 @@ static char *gen_expr(G *g, Expr *e) {
             StructDecl *s = e->slit;
             if (!s) return "0";
             char *t = tmpname(g, "st");
-            estmt(g, "Lyn_%s *%s = Lyn_%s__new();", s->name, t, s->name);
+            estmt(g, "Lyn_%s *%s = Lyn_%s__new();", st_cname(s), t, st_cname(s));
             for (int i = 0; i < e->nsvals; i++) {
                 FieldDecl *fd = NULL;
                 for (int k = 0; k < s->nfields; k++)
@@ -1091,18 +1119,46 @@ static char *gen_method(G *g, Expr *e) {
         if (!strcmp(m, "param")) RET(arena_printf(g->a, "lyn_req_param(%s, %s)", rc, a0));
     }
     if (recv && recv->kind == TY_HTTPRESP) {
+        if (!strcmp(m, "status") && e->nargs == 0)
+            RET(arena_printf(g->a, "lyn_http_status(%s)", rc));
         if (!strcmp(m, "status"))
             RET(arena_printf(g->a, "lyn_http_res_status(%s, %s)", rc, a0));
+        if (!strcmp(m, "header") && e->nargs == 1)
+            RET(arena_printf(g->a, "lyn_http_header_get(%s, %s)", rc, a0));
         if (!strcmp(m, "header")) {
             estmt(g, "lyn_http_header(%s, %s, %s);", rc, a0, a1);
             RET(arena_strdup(g->a, rc));
         }
+        if ((!strcmp(m, "json") || !strcmp(m, "html") || !strcmp(m, "text")) &&
+            e->nargs == 0)
+            RET(arena_printf(g->a, "lyn_http_body_text(%s)", rc));
         if (!strcmp(m, "json"))
             RET(arena_printf(g->a, "lyn_http_res_body(%s, 1, %s)", rc, a0));
         if (!strcmp(m, "html"))
             RET(arena_printf(g->a, "lyn_http_res_body(%s, 2, %s)", rc, a0));
         if (!strcmp(m, "text"))
             RET(arena_printf(g->a, "lyn_http_res_body(%s, 0, %s)", rc, a0));
+    }
+    if (recv && recv->kind == TY_CHANNEL) {
+        Type *elem = recv->a;
+        if (!strcmp(m, "send")) {
+            estmt(g, "lyn_chan_send(%s, %s);", rc, box_call(g, elem, a0));
+            if (is_ref(elem) && e->args[0]->owned)
+                estmt(g, "lyn_release_((void *)%s);", a0);
+            RET("true");
+        }
+        if (!strcmp(m, "recv")) RET(arena_printf(g->a, "lyn_chan_recv(%s)", rc));
+        if (!strcmp(m, "close")) {
+            estmt(g, "lyn_chan_close(%s);", rc);
+            RET("((void)0)");
+        }
+        if (!strcmp(m, "len")) RET(arena_printf(g->a, "lyn_chan_len(%s)", rc));
+        if (!strcmp(m, "is_empty"))
+            RET(arena_printf(g->a, "(lyn_chan_len(%s) == 0)", rc));
+    }
+    if (recv && recv->kind == TY_TASK) {
+        if (!strcmp(m, "join"))
+            RET(arena_printf(g->a, "lyn_task_await(%s)", rc));
     }
     if (recv && recv->kind == TY_SERVER) {
         if (!strcmp(m, "get") || !strcmp(m, "post") || !strcmp(m, "put") ||
@@ -1118,7 +1174,7 @@ static char *gen_method(G *g, Expr *e) {
             } else {
                 const char *fnptr =
                     h->callee
-                        ? arena_printf(g->a, "lyn_fn_%s", h->callee->name)
+                        ? arena_printf(g->a, "lyn_fn_%s", fn_cname(h->callee))
                         : "NULL";
                 estmt(g, "lyn_http_route(%s, \"%s\", (%s)->data, (LynHandler)%s);",
                       rc, verb, a0, fnptr);
@@ -1470,7 +1526,7 @@ static char *gen_builtin_inner(G *g, Expr *e) {
                   z, reg);
         } else {
             const char *fp =
-                h->callee ? arena_printf(g->a, "lyn_fn_%s", h->callee->name)
+                h->callee ? arena_printf(g->a, "lyn_fn_%s", fn_cname(h->callee))
                           : "NULL";
             estmt(g, "lyn_http_route(%s, (%s)->data, (%s)->data, (LynHandler)%s);",
                   x, y, z, fp);
@@ -1512,6 +1568,58 @@ static char *gen_builtin_inner(G *g, Expr *e) {
         char *x = gen_expr(g, a[0]);
         char *y = gen_expr(g, a[1]);
         return arena_printf(g->a, "lyn_http_serve_res(%s, %s)", x, y);
+    }
+    if (!strcmp(n, "http.get") || !strcmp(n, "http.post")) {
+        char *url = gen_expr(g, a[0]);
+        if (!strcmp(n, "http.get")) {
+            char *hdrs = gen_expr(g, a[1]);
+            return arena_printf(g->a, "lyn_http_client_get(%s, %s)", url, hdrs);
+        }
+        char *body = gen_expr(g, a[1]);
+        char *hdrs = gen_expr(g, a[2]);
+        return arena_printf(g->a, "lyn_http_client_post(%s, %s, %s)", url, body,
+                            hdrs);
+    }
+    if (!strcmp(n, "http.stream_post")) {
+        char *url = gen_expr(g, a[0]);
+        char *body = gen_expr(g, a[1]);
+        char *hdrs = gen_expr(g, a[2]);
+        char *cb = gen_expr(g, a[3]);
+        char *t = tmpname(g, "stream");
+        estmt(g, "LynRes *%s = lyn_http_client_stream_post(%s, %s, %s, %s);", t,
+              url, body, hdrs, cb);
+        release_lambda_arg(g, a[3]);
+        return arena_strdup(g->a, t);
+    }
+    if (!strcmp(n, "http.set_timeout")) {
+        char *x = gen_expr(g, a[0]);
+        return arena_printf(g->a, "lyn_http_set_timeout(%s)", x);
+    }
+    if (!strcmp(n, "chan")) {
+        char *x = gen_expr(g, a[0]);
+        int tag = e->generic ? type_tag(e->generic) : 4;
+        return arena_printf(g->a, "lyn_chan_new(%s, %d)", x, tag);
+    }
+    if (!strcmp(n, "spawn")) {
+        Expr *arg = a[0];
+        char *f;
+        if (arg->kind == EX_LAMBDA) {
+            f = gen_expr(g, arg);
+        } else if (arg->kind == EX_IDENT && arg->callee) {
+            f = arena_printf(g->a,
+                             "(LynFn){ .f.fn1 = (LynFn1)lyn_fn_%s, .arity = 0, "
+                             ".env = NULL }",
+                             fn_cname(arg->callee));
+        } else {
+            f = gen_expr(g, arg);
+        }
+        char *t = tmpname(g, "task");
+        estmt(g, "LynTask *%s = lyn_task_spawn(%s);", t, f);
+        return arena_strdup(g->a, t);
+    }
+    if (!strcmp(n, "await")) {
+        char *x = gen_expr(g, a[0]);
+        return arena_printf(g->a, "lyn_task_await(%s)", x);
     }
     if (!strcmp(n, "http.header")) {
         char *x = gen_expr(g, a[0]);
@@ -2097,23 +2205,24 @@ static void gen_struct(G *g, StructDecl *s) {
     Buf *saved = g->cur;
     g->cur = &g->structs;
     g->indent = 0;
-    buf_printf(g->cur, "struct Lyn_%s {\n  LynRef ref;\n", s->name);
+    const char *cn = st_cname(s);
+    buf_printf(g->cur, "struct Lyn_%s {\n  LynRef ref;\n", cn);
     for (int i = 0; i < s->nfields; i++)
         buf_printf(g->cur, "  %s %s;\n", ctype(g, s->fields[i].ty),
                    s->fields[i].name);
     buf_puts(g->cur, "};\n\n");
-    buf_printf(g->cur, "static LYN_UNUSED void Lyn_%s__drop(void *self) {\n", s->name);
-    buf_printf(g->cur, "  Lyn_%s *s = (Lyn_%s *)self;\n", s->name, s->name);
+    buf_printf(g->cur, "static LYN_UNUSED void Lyn_%s__drop(void *self) {\n", cn);
+    buf_printf(g->cur, "  Lyn_%s *s = (Lyn_%s *)self;\n", cn, cn);
     for (int i = 0; i < s->nfields; i++)
         if (is_ref(s->fields[i].ty))
             buf_printf(g->cur, "  if (s->%s) lyn_release_((void *)s->%s);\n",
                        s->fields[i].name, s->fields[i].name);
     buf_puts(g->cur, "}\n\n");
-    buf_printf(g->cur, "static LYN_UNUSED Lyn_%s *Lyn_%s__new(void) {\n", s->name, s->name);
+    buf_printf(g->cur, "static LYN_UNUSED Lyn_%s *Lyn_%s__new(void) {\n", cn, cn);
     buf_printf(g->cur,
                "  Lyn_%s *o = (Lyn_%s *)lyn_obj_new(sizeof(Lyn_%s), "
                "Lyn_%s__drop);\n",
-               s->name, s->name, s->name, s->name);
+               cn, cn, cn, cn);
     for (int i = 0; i < s->nfields; i++) {
         FieldDecl *f = &s->fields[i];
         if (!f->def) continue;
@@ -2121,7 +2230,7 @@ static void gen_struct(G *g, StructDecl *s) {
         buf_printf(g->cur, "  o->%s = %s;\n", f->name, ce);
     }
     buf_puts(g->cur, "  return o;\n}\n\n");
-    buf_printf(g->cur, "static LYN_UNUSED bool Lyn_%s__inv(Lyn_%s *self) {\n", s->name, s->name);
+    buf_printf(g->cur, "static LYN_UNUSED bool Lyn_%s__inv(Lyn_%s *self) {\n", cn, cn);
     if (s->ninvs == 0) {
         buf_puts(g->cur, "  (void)self;\n  return true;\n}\n\n");
     } else {
@@ -2135,8 +2244,8 @@ static void gen_struct(G *g, StructDecl *s) {
         g->in_struct_inv = 0;
         buf_puts(g->cur, ";\n}\n\n");
     }
-    buf_printf(g->cur, "static LYN_UNUSED LynJson *Lyn_%s__to_json(Lyn_%s *self) {\n", s->name,
-               s->name);
+    buf_printf(g->cur, "static LYN_UNUSED LynJson *Lyn_%s__to_json(Lyn_%s *self) {\n", cn,
+               cn);
     buf_puts(g->cur, "  LynJson *o = lyn_json_obj();\n");
     for (int i = 0; i < s->nfields; i++) {
         char *ce = to_json_expr(g, s->fields[i].ty,
@@ -2238,7 +2347,8 @@ static void gen_fn(G *g, FnDecl *f) {
     g->indent = 0;
     g->cur = saved;
 
-    buf_printf(&g->bodies, "static LYN_UNUSED %s lyn_fn_%s(", ctype(g, f->ret), f->name);
+    buf_printf(&g->bodies, "static LYN_UNUSED %s lyn_fn_%s(", ctype(g, f->ret),
+               fn_cname(f));
     if (f->nparams == 0) buf_puts(&g->bodies, "void");
     for (int i = 0; i < f->nparams; i++) {
         if (i) buf_puts(&g->bodies, ", ");
@@ -2266,7 +2376,8 @@ char *gen_program(Arena *a, Program *p, Diags *d) {
 
     for (int i = 0; i < p->nfns; i++) {
         FnDecl *f = p->fns[i];
-        buf_printf(&g.protos, "static LYN_UNUSED %s lyn_fn_%s(", ctype(&g, f->ret), f->name);
+        buf_printf(&g.protos, "static LYN_UNUSED %s lyn_fn_%s(", ctype(&g, f->ret),
+                   fn_cname(f));
         if (f->nparams == 0) buf_puts(&g.protos, "void");
         for (int k = 0; k < f->nparams; k++) {
             if (k) buf_puts(&g.protos, ", ");
@@ -2277,12 +2388,13 @@ char *gen_program(Arena *a, Program *p, Diags *d) {
     }
     buf_puts(&g.protos, "\n");
     for (int i = 0; i < p->nstructs; i++) {
-        buf_printf(&g.protos, "static LYN_UNUSED Lyn_%s *Lyn_%s__new(void);\n", p->structs[i]->name,
-                   p->structs[i]->name);
+        const char *sc = st_cname(p->structs[i]);
+        buf_printf(&g.protos, "static LYN_UNUSED Lyn_%s *Lyn_%s__new(void);\n", sc,
+                   sc);
         buf_printf(&g.protos, "static LYN_UNUSED bool Lyn_%s__inv(Lyn_%s *self);\n",
-                   p->structs[i]->name, p->structs[i]->name);
+                   sc, sc);
         buf_printf(&g.protos, "static LYN_UNUSED LynJson *Lyn_%s__to_json(Lyn_%s *self);\n",
-                   p->structs[i]->name, p->structs[i]->name);
+                   sc, sc);
     }
     buf_puts(&g.protos, "\n");
 
@@ -2296,25 +2408,30 @@ char *gen_program(Arena *a, Program *p, Diags *d) {
     buf_puts(&out, "#if defined(__GNUC__) || defined(__clang__)\n"
                    "#define LYN_UNUSED __attribute__((unused))\n"
                    "#else\n#define LYN_UNUSED\n#endif\n\n");
-    for (int i = 0; i < p->nstructs; i++)
-        buf_printf(&out, "typedef struct Lyn_%s Lyn_%s;\n", p->structs[i]->name,
-                   p->structs[i]->name);
+    for (int i = 0; i < p->nstructs; i++) {
+        const char *sc = st_cname(p->structs[i]);
+        buf_printf(&out, "typedef struct Lyn_%s Lyn_%s;\n", sc, sc);
+    }
     buf_puts(&out, "\n");
     for (int i = 0; i < p->nconsts; i++) {
         ConstDecl *k = p->consts[i];
         if (k->ty->kind == TY_STR) {
-            buf_printf(&out, "static LYN_UNUSED LynStr *lyn_const_%s(void);\n", k->name);
+            buf_printf(&out, "static LYN_UNUSED LynStr *lyn_const_%s(void);\n",
+                       const_cname(k));
         } else if (k->ty->kind == TY_FLOAT) {
-            buf_printf(&out, "static const double lyn_const_%s = %s;\n", k->name,
+            buf_printf(&out, "static const double lyn_const_%s = %s;\n",
+                       const_cname(k),
                        (k->init && k->init->kind == EX_FLOAT)
                            ? arena_printf(a, "%.17g", k->init->fval)
                            : "0.0");
         } else if (k->ty->kind == TY_BOOL) {
-            buf_printf(&out, "static const bool lyn_const_%s = %s;\n", k->name,
+            buf_printf(&out, "static const bool lyn_const_%s = %s;\n",
+                       const_cname(k),
                        (k->init && k->init->kind == EX_BOOL && k->init->bval) ? "true"
                                                                             : "false");
         } else {
-            buf_printf(&out, "static const int64_t lyn_const_%s = %lldLL;\n", k->name,
+            buf_printf(&out, "static const int64_t lyn_const_%s = %lldLL;\n",
+                       const_cname(k),
                        (long long)k->ival);
         }
     }
@@ -2328,7 +2445,7 @@ char *gen_program(Arena *a, Program *p, Diags *d) {
             lit = k->init->parts[0].lit;
         char *expr = gen_str_parts_expr(&g, lit);
         buf_printf(&out, "static LYN_UNUSED LynStr *lyn_const_%s(void) {\n  return %s;\n}\n\n",
-                   k->name, expr);
+                   const_cname(k), expr);
     }
     for (int i = 0; i < g.nconv; i++)
         buf_printf(&out, "static LYN_UNUSED LynJson *%s(LynValue v);\n", g.conv_names[i]);

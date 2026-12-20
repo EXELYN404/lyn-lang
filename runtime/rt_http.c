@@ -18,6 +18,7 @@
 #define LYN_WORKERS 8
 
 static LynHttpResponse *resp_new(int status, const char *ctype, LynStr *body);
+static void resp_drop(void *p);
 
 typedef struct Route {
     char *method;
@@ -77,18 +78,6 @@ struct LynHttpRequest {
     int np;
 };
 
-struct LynHttpResponse {
-    int status;
-    char *ctype;
-    char *body;
-    size_t blen;
-    char *hnames[LYN_MAX_HEADERS];
-    char *hvalues[LYN_MAX_HEADERS];
-    int nh;
-    int sse;
-    LynList *events;
-};
-
 /* --------------------------------------------------------------- server -- */
 LynHttpServer *lyn_http_server_new(LynStr *host, int64_t port) {
     LynHttpServer *s = lyn_http_server();
@@ -119,6 +108,34 @@ LynHttpResponse *lyn_http_res_body(LynHttpResponse *r, int64_t kind, LynStr *bod
 
 LynHttpResponse *lyn_http_res_status(LynHttpResponse *r, int64_t status) {
     if (r) r->status = (int)status;
+    return r;
+}
+
+int64_t lyn_http_status(LynHttpResponse *r) { return r ? r->status : 0; }
+
+LynStr *lyn_http_body_text(LynHttpResponse *r) {
+    if (!r || !r->body) return lyn_str_empty();
+    return lyn_str_newn(r->body, r->blen);
+}
+
+LynStr *lyn_http_header_get(LynHttpResponse *r, LynStr *name) {
+    if (!r || !name) return lyn_str_empty();
+    for (int i = 0; i < r->nh; i++)
+        if (r->hnames[i] && strcasecmp(r->hnames[i], name->data) == 0)
+            return lyn_str_new(r->hvalues[i] ? r->hvalues[i] : "");
+    return lyn_str_empty();
+}
+
+LynHttpResponse *lyn_http_client_response(int64_t status, const char *body,
+                                          size_t len) {
+    LynHttpResponse *r = (LynHttpResponse *)lyn_obj_new(sizeof(LynHttpResponse),
+                                                        resp_drop);
+    r->status = (int)status;
+    r->ctype = strdup("application/octet-stream");
+    r->blen = len;
+    r->body = (char *)malloc(len + 1);
+    if (len) memcpy(r->body, body, len);
+    r->body[len] = 0;
     return r;
 }
 
@@ -241,8 +258,20 @@ void lyn_http_static(LynHttpServer *s, const char *prefix, const char *dir) {
 }
 
 /* ------------------------------------------------------------ response --- */
+static void resp_drop(void *p) {
+    LynHttpResponse *r = (LynHttpResponse *)p;
+    free(r->ctype);
+    free(r->body);
+    for (int i = 0; i < r->nh; i++) {
+        free(r->hnames[i]);
+        free(r->hvalues[i]);
+    }
+    if (r->events) lyn_release_((void *)r->events);
+}
+
 static LynHttpResponse *resp_new(int status, const char *ctype, LynStr *body) {
-    LynHttpResponse *r = (LynHttpResponse *)calloc(1, sizeof(LynHttpResponse));
+    LynHttpResponse *r = (LynHttpResponse *)lyn_obj_new(sizeof(LynHttpResponse),
+                                                        resp_drop);
     r->status = status;
     r->ctype = strdup(ctype);
     if (body) {
@@ -443,9 +472,8 @@ static LynHttpResponse *serve_static(LynHttpServer *s, LynHttpRequest *req) {
         size_t got = fread(buf, 1, (size_t)st.st_size, f);
         fclose(f);
         buf[got] = 0;
-        LynHttpResponse *r = (LynHttpResponse *)calloc(1, sizeof(LynHttpResponse));
-        r->status = 200;
-        r->ctype = strdup(ctype_for(full));
+        LynHttpResponse *r = resp_new(200, ctype_for(full), NULL);
+        free(r->body);
         r->body = buf;
         r->blen = got;
         return r;
@@ -653,15 +681,7 @@ static LynHttpResponse *error_response(int status, const char *msg) {
 }
 
 static void resp_free(LynHttpResponse *resp) {
-    if (!resp) return;
-    for (int i = 0; i < resp->nh; i++) {
-        free(resp->hnames[i]);
-        free(resp->hvalues[i]);
-    }
-    free(resp->ctype);
-    free(resp->body);
-    lyn_release_(resp->events);
-    free(resp);
+    lyn_release_((void *)resp);
 }
 
 static void handle_conn(LynHttpServer *s, int fd) {

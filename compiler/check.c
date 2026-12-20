@@ -36,7 +36,8 @@ int type_eq(Type *a, Type *b) {
     switch (a->kind) {
         case TY_LIST:
         case TY_OPTION:
-        case TY_RESULT: return type_eq(a->a, b->a);
+        case TY_RESULT:
+        case TY_CHANNEL: return type_eq(a->a, b->a);
         case TY_MAP: return type_eq(a->a, b->a) && type_eq(a->b, b->b);
         case TY_STRUCT:
             if (a->st && b->st) return a->st == b->st;
@@ -58,7 +59,9 @@ int type_is_ref(Type *t) {
         case TY_DB:
         case TY_SERVER:
         case TY_HTTPREQ:
-        case TY_HTTPRESP: return 1;
+        case TY_HTTPRESP:
+        case TY_CHANNEL:
+        case TY_TASK: return 1;
         default: return 0;
     }
 }
@@ -95,6 +98,8 @@ const char *type_name(Type *t) {
         case TY_SERVER: return "HttpServer";
         case TY_HTTPREQ: return "HttpRequest";
         case TY_HTTPRESP: return "HttpResponse";
+        case TY_CHANNEL: return "Channel";
+        case TY_TASK: return "Task";
         case TY_FN: return "Fn";
         case TY_ANY: return "any";
         default: return t->name ? t->name : "?";
@@ -110,6 +115,8 @@ static const char *type_repr(Ck *c, Type *t) {
         case TY_MAP:
             return arena_printf(c->a, "Map<%s, %s>", type_repr(c, t->a),
                                 type_repr(c, t->b));
+        case TY_CHANNEL:
+            return arena_printf(c->a, "Channel<%s>", type_repr(c, t->a));
         default: return type_name(t);
     }
 }
@@ -207,6 +214,7 @@ static Type *chk_type(Ck *c, Type *t, int line, int col) {
         case TY_LIST:
         case TY_OPTION:
         case TY_RESULT:
+        case TY_CHANNEL:
             t->a = chk_type(c, t->a, line, col);
             return t;
         case TY_MAP:
@@ -268,6 +276,9 @@ static const BSpec BUILTINS[] = {
     {"http.text", 2},         {"http.html", 2},         {"http.redirect", 1},
     {"http.sse", 1},          {"http.serve", 2},        {"http.header", 3},
     {"http.cors", 2},         {"http.rate_limit", 4},   {"server.rate_limit", 4},
+    {"http.get", 2},          {"http.post", 3},         {"http.stream_post", 4},
+    {"http.set_timeout", 1},  {"chan", 1},              {"spawn", 1},
+    {"await", 1},
     {"ai.tool", 3},           {"ai.call", 2},
     {"ai.result", 3},         {"ai.validate_args", 2},  {"ai.extract_json", 1},
     {"ai.repair", 1},         {"len", 1},               {"filter", 2},
@@ -362,6 +373,17 @@ static Type *builtin_ret(Ck *c, Expr *e) {
         !strcmp(n, "http.sse"))
         return resp;
     if (!strcmp(n, "http.serve")) return ty_generic(c, TY_RESULT, boolt);
+    if (!strcmp(n, "http.get") || !strcmp(n, "http.post"))
+        return ty_generic(c, TY_RESULT, resp);
+    if (!strcmp(n, "http.stream_post")) return ty_generic(c, TY_RESULT, intt);
+    if (!strcmp(n, "http.set_timeout")) return voidt;
+    if (!strcmp(n, "chan")) {
+        Type *elem = e->generic ? chk_type(c, e->generic, e->line, e->col)
+                                : ty_new(c->a, TY_ANY);
+        return ty_generic(c, TY_CHANNEL, elem);
+    }
+    if (!strcmp(n, "spawn")) return ty_new(c->a, TY_TASK);
+    if (!strcmp(n, "await")) return intt;
     if (!strcmp(n, "ai.tool") || !strcmp(n, "ai.call") || !strcmp(n, "ai.result"))
         return json;
     if (!strcmp(n, "ai.validate_args")) return ty_generic(c, TY_RESULT, boolt);
@@ -794,9 +816,21 @@ static Type *chk_method(Ck *c, Expr *e) {
         else if (!strcmp(m, "query") || !strcmp(m, "param"))
             out = ty_generic(c, TY_OPTION, strt);
     } else if (recv->kind == TY_HTTPRESP) {
-        if (!strcmp(m, "status") || !strcmp(m, "header") || !strcmp(m, "json") ||
-            !strcmp(m, "html") || !strcmp(m, "text"))
-            out = recv;
+        if (!strcmp(m, "status"))
+            out = e->nargs == 0 ? intt : recv;
+        else if (!strcmp(m, "header"))
+            out = e->nargs == 1 ? strt : recv;
+        else if (!strcmp(m, "json") || !strcmp(m, "html") || !strcmp(m, "text"))
+            out = e->nargs == 0 ? strt : recv;
+    } else if (recv->kind == TY_CHANNEL) {
+        Type *vt = recv->a ? recv->a : ty_new(c->a, TY_ANY);
+        if (!strcmp(m, "send")) out = boolt;
+        else if (!strcmp(m, "recv")) out = ty_generic(c, TY_OPTION, vt);
+        else if (!strcmp(m, "close")) out = voidt;
+        else if (!strcmp(m, "len")) out = intt;
+        else if (!strcmp(m, "is_empty")) out = boolt;
+    } else if (recv->kind == TY_TASK) {
+        if (!strcmp(m, "join")) out = intt;
     } else if (recv->kind == TY_SERVER) {
         if (!strcmp(m, "get") || !strcmp(m, "post") || !strcmp(m, "put") ||
             !strcmp(m, "delete") || !strcmp(m, "static") ||

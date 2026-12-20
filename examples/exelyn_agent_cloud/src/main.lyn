@@ -202,8 +202,8 @@ footer{border-top:1px solid rgba(255,255,255,.06);padding:34px 0 60px;color:var(
         <a class="btn ghost" href="#playground">Try the verifier</a>
       </div>
       <div class="proof">
-        <div><b>0.50 s</b>SaaS release build</div>
-        <div><b>171 KB</b>native binary</div>
+        <div><b>0.55 s</b>SaaS release build</div>
+        <div><b>183 KB</b>native binary</div>
         <div><b>0</b>runtime leaks</div>
         <div><b>5.6k</b>req/s load-tested</div>
       </div>
@@ -291,24 +291,24 @@ footer{border-top:1px solid rgba(255,255,255,.06);padding:34px 0 60px;color:var(
           </tr>
           <tr style="border-top:1px solid rgba(255,255,255,.06)">
             <td style="padding:11px 8px;color:#8C8C8C">FOOTPRINT</td>
-            <td style="color:#fff">87 KB CLI / 171 KB SaaS</td><td>300 KB–MB</td><td>2–8 MB</td>
+            <td style="color:#fff">99 KB CLI / 183 KB SaaS</td><td>300 KB–MB</td><td>2–8 MB</td>
             <td>16 KB + libc</td><td>small, libc</td><td>research</td>
           </tr>
         </tbody>
       </table>
-      <p class="sub" style="margin:18px 0 0;font-size:12.5px">Measured on this host: Lyn 81 ms / 87 KB / 15,336 req/s ·
-      C 64 ms / 16 KB / 19,740 req/s · C++ 77 ms / 16 KB / 19,962 req/s. Rust, Go, Zig and Rattle columns
+      <p class="sub" style="margin:18px 0 0;font-size:12.5px">Measured on this host: Lyn 120 ms / 99 KB / 25,290 req/s ·
+      C 61 ms / 16 KB / 37,338 req/s · C++ 76 ms / 16 KB / 37,642 req/s. Rust, Go, Zig and Rattle columns
       describe compiler and runtime architecture plus typical deployment profiles; they are not presented as
       measurements from this machine.</p>
     </div>
     <div class="glass" style="padding:30px;margin-top:18px">
       <div class="rows">
-        <div class="row"><span class="nm">Compile, minimal CLI</span><div class="bar"><i style="width:81%"></i></div><span class="v">81 ms</span></div>
-        <div class="row"><span class="nm">Peak compiler RSS</span><div class="bar"><i style="width:42%"></i></div><span class="v">27 MB</span></div>
-        <div class="row" style="margin-top:8px"><span class="nm">Minimal CLI binary</span><div class="bar"><i style="width:68%"></i></div><span class="v">87 KB</span></div>
-        <div class="row"><span class="nm">HTTP throughput</span><div class="bar"><i style="width:84%"></i></div><span class="v">15,336 req/s</span></div>
-        <div class="row" style="margin-top:8px"><span class="nm">SaaS build</span><div class="bar"><i style="width:6%"></i></div><span class="v">0.50 s</span></div>
-        <div class="row"><span class="nm">SaaS binary</span><div class="bar"><i style="width:17%"></i></div><span class="v">171 KB</span></div>
+        <div class="row"><span class="nm">Compile, minimal CLI</span><div class="bar"><i style="width:81%"></i></div><span class="v">120 ms</span></div>
+        <div class="row"><span class="nm">Peak compiler RSS</span><div class="bar"><i style="width:42%"></i></div><span class="v">26 MB</span></div>
+        <div class="row" style="margin-top:8px"><span class="nm">Minimal CLI binary</span><div class="bar"><i style="width:68%"></i></div><span class="v">99 KB</span></div>
+        <div class="row"><span class="nm">HTTP throughput</span><div class="bar"><i style="width:84%"></i></div><span class="v">25,290 req/s</span></div>
+        <div class="row" style="margin-top:8px"><span class="nm">SaaS build</span><div class="bar"><i style="width:6%"></i></div><span class="v">0.55 s</span></div>
+        <div class="row"><span class="nm">SaaS binary</span><div class="bar"><i style="width:17%"></i></div><span class="v">183 KB</span></div>
       </div>
     </div>
   </section>
@@ -1575,7 +1575,7 @@ fn h_events(req: Request) -> Response {
         }
     }
     let mut ev: List<str> = []
-    ev.push(sse_event("info", "lyn verify --ai-json  (runtime " + "1.0.1" + ")"))
+    ev.push(sse_event("info", "lyn verify --ai-json  (runtime " + "1.0.2" + ")"))
     ev.push(sse_event("info", "agent: " + name + " · model lyn-verify-1"))
     ev.push(sse_event("t", "parse   src/agent.lyn ........ 1.2 ms"))
     ev.push(sse_event("t", "typecheck ................... 0.8 ms"))

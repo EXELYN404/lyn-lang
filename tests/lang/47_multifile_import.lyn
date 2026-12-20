@@ -1,0 +1,10 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: 56
+import std.io
+import helpers
+
+fn main() -> int {
+    io.println(quad(14))
+    return 0
+}

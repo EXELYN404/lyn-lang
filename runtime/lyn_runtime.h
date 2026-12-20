@@ -338,12 +338,66 @@ void lyn_db_close(LynDb *db);
 /* ------------------------------------------------------------- clock ---- */
 int64_t lyn_now_ms(void);
 
+/* ------------------------------------------------- higher-order calls --- */
+typedef LynValue (*LynFn1)(void *env, LynValue);
+typedef LynValue (*LynFn2)(void *env, LynValue, LynValue);
+
+typedef struct LynFn {
+    union {
+        LynFn1 fn1;
+        LynFn2 fn2;
+    } f;
+    int arity;
+    void *env; /* owned closure environment, or NULL */
+} LynFn;
+
+static inline void lyn_fn_release(LynFn f) {
+    if (f.env) lyn_release_(f.env);
+}
+
+/* -------------------------------------------------------- concurrency ---- */
+typedef struct LynChannel LynChannel;
+typedef struct LynTask LynTask;
+
+LynChannel *lyn_chan_new(int64_t capacity, int tag);
+bool lyn_chan_send(LynChannel *c, LynValue v);
+LynOpt *lyn_chan_recv(LynChannel *c);
+void lyn_chan_close(LynChannel *c);
+int64_t lyn_chan_len(LynChannel *c);
+LynTask *lyn_task_spawn(LynFn f);
+int64_t lyn_task_await(LynTask *t);
+
 /* -------------------------------------------------------------- http ---- */
 typedef struct LynHttpServer LynHttpServer;
 typedef struct LynHttpRequest LynHttpRequest;
 typedef struct LynHttpResponse LynHttpResponse;
 typedef LynHttpResponse *(*LynHandler)(LynHttpRequest *);
 typedef LynHttpResponse *(*LynHandlerEnv)(void *env, LynHttpRequest *);
+
+struct LynHttpResponse {
+    LynRef ref;
+    int status;
+    char *ctype;
+    char *body;
+    size_t blen;
+    char *hnames[64];
+    char *hvalues[64];
+    int nh;
+    int sse;
+    LynList *events;
+};
+
+/* Outbound HTTP client. TLS verification is enabled by default. */
+LynRes *lyn_http_client_get(LynStr *url, LynMap *headers);
+LynRes *lyn_http_client_post(LynStr *url, LynStr *body, LynMap *headers);
+LynRes *lyn_http_client_stream_post(LynStr *url, LynStr *body, LynMap *headers,
+                                    LynFn on_chunk);
+void lyn_http_set_timeout(int64_t ms);
+LynHttpResponse *lyn_http_client_response(int64_t status, const char *body,
+                                          size_t len);
+int64_t lyn_http_status(LynHttpResponse *r);
+LynStr *lyn_http_body_text(LynHttpResponse *r);
+LynStr *lyn_http_header_get(LynHttpResponse *r, LynStr *name);
 
 LynHttpServer *lyn_http_server(void);
 void lyn_http_route(LynHttpServer *s, const char *method, const char *pattern,
@@ -415,23 +469,6 @@ LynJson *lyn_ai_result(LynStr *name, bool ok, LynStr *out);
 LynRes *lyn_ai_validate_args(LynJson *args, LynList *required);
 LynRes *lyn_ai_extract_json(LynStr *text);
 LynStr *lyn_ai_repair(LynStr *diag);
-
-/* ------------------------------------------------- higher-order list ---- */
-typedef LynValue (*LynFn1)(void *env, LynValue);
-typedef LynValue (*LynFn2)(void *env, LynValue, LynValue);
-
-typedef struct LynFn {
-    union {
-        LynFn1 fn1;
-        LynFn2 fn2;
-    } f;
-    int arity;
-    void *env; /* owned closure environment, or NULL */
-} LynFn;
-
-static inline void lyn_fn_release(LynFn f) {
-    if (f.env) lyn_release_(f.env);
-}
 
 LynList *lyn_filter(LynList *l, LynFn f);
 LynList *lyn_map(LynList *l, LynFn f);

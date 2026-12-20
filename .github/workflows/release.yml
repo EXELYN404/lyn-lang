@@ -18,7 +18,7 @@ jobs:
       - name: Toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential python3 curl
+          sudo apt-get install -y build-essential python3 curl libcurl4-openssl-dev libssl-dev zlib1g-dev z3 libz3-dev
           cc --version | head -1
       - name: Build compiler
         run: make -j"$(nproc)"
@@ -26,6 +26,21 @@ jobs:
         run: python3 tests/run_tests.py
       - name: Round 2 - AddressSanitizer, zero leaks
         run: python3 tests/run_asan.py
+      - name: SMT contract proof smoke test
+        run: |
+          cat > /tmp/prove.lyn <<'EOF'
+          fn inc(x: int) -> int
+              ensures result == old(x) + 1
+          {
+              return x + 1
+          }
+          fn main() -> int { return inc(1) }
+          EOF
+          ./lyn verify /tmp/prove.lyn --prove --ai-json | tail -1 | grep -q '"ok":true'
+      - name: SMT proof regression
+        run: python3 tests/prove_test.py
+      - name: Package manager regression
+        run: python3 tests/pkg_test.py
       - name: Compiler generated-C regression
         run: python3 tests/compiler_regressions_test.py
       - name: Round 3 - HTTP concurrency
@@ -63,11 +78,13 @@ jobs:
         run: |
           rm -rf /tmp/lyn-prefix /tmp/lyn-ci-app
           LYN_PREFIX=/tmp/lyn-prefix ./install.sh
+          /tmp/lyn-prefix/bin/lyn doctor
           cd /tmp
           /tmp/lyn-prefix/bin/lyn init /tmp/lyn-ci-app
           cd /tmp/lyn-ci-app
           /tmp/lyn-prefix/bin/lyn build src/main.lyn -o app --release
           ./app | grep -q "hello, world from Lyn"
+          test -f /tmp/lyn-ci-app/AGENTS.md
           test -f /tmp/lyn-prefix/share/lyn/editors/vim/syntax/lyn.vim
           test -f /tmp/lyn-prefix/share/icons/hicolor/scalable/mimetypes/text-x-lyn.svg
           test -f /tmp/lyn-prefix/share/mime/packages/lyn-mime.xml

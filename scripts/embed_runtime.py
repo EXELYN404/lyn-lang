@@ -10,6 +10,8 @@ FILES = [
     "rt_crypto.c",
     "rt_db.c",
     "rt_http.c",
+    "rt_net.c",
+    "rt_concurrency.c",
     "rt_ai.c",
     "rt_glue.c",
 ]

@@ -1,0 +1,16 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: hello from worker
+import std.io
+
+fn main() -> int {
+    let ch: Channel<str> = chan<str>(2)
+    let t = spawn(|| ch.send("hello from worker"))
+    let ignored = await(t)
+    match ch.recv() {
+        some(v) => io.println(v)
+        none() => io.println("closed")
+    }
+    ch.close()
+    return 0
+}

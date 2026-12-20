@@ -160,6 +160,18 @@ done
     echo "| C (gcc -O2) | $c_ms | $((c_rss / 1024)) | $c_size | $c_run_ms | $c_rps | $c_p99 |"
     echo "| C++ (g++ -O2) | $cpp_ms | $((cpp_rss / 1024)) | $cpp_size | $cpp_run_ms | $cpp_rps | $cpp_p99 |"
     echo
+    echo "## Six-language comparison"
+    echo
+    echo "| Language | Status on this host | Compile ms | Binary KB | HTTP req/s | p99 ms | Contracts |"
+    echo "| --- | --- | ---: | ---: | ---: | ---: | --- |"
+    echo "| **Lyn** | measured | $lyn_ms | $lyn_size | $lyn_rps | $lyn_p99 | requires / ensures / invariant / old |"
+    echo "| C (gcc) | measured | $c_ms | $c_size | $c_rps | $c_p99 | none |"
+    echo "| C++20 | measured | $cpp_ms | $cpp_size | $cpp_rps | $cpp_p99 | none until C++26 |"
+    echo "| Rust | toolchain absent | n/a | 300-2000 typical | n/a | n/a | external crates / macros |"
+    echo "| Go | toolchain absent | n/a | 2000-8000 typical | n/a | n/a | none |"
+    echo "| Zig | toolchain absent | n/a | 100-1000 typical | n/a | n/a | none |"
+    echo "| Anthropic Rattle | research preview absent | n/a | research artifact | n/a | n/a | dependent types / AnTT proofs |"
+    echo
     echo "HTTP server build: Lyn ${lyn_http_ms}ms/${lyn_http_size}KB, C ${c_http_ms}ms/${c_http_size}KB, C++ ${cpp_http_ms}ms/${cpp_http_size}KB."
     echo
     echo "> Rust, Go, Zig and Anthropic Rattle are not present on this host."
