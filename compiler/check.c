@@ -1150,12 +1150,24 @@ static int stmt_returns(Stmt *s) {
             if (!s->else_s) return 0;
             return stmt_returns(s->then_s) && stmt_returns(s->else_s);
         case ST_MATCH: {
-            int has_wild = 0;
+            int has_wild = 0, has_ok = 0, has_err = 0, has_some = 0, has_none = 0;
+            int has_true = 0, has_false = 0;
             for (int i = 0; i < s->narms; i++)
-                for (int k = 0; k < s->arms[i].npats; k++)
-                    if (s->arms[i].pats[k].kind == 0 || s->arms[i].pats[k].kind == 9)
-                        has_wild = 1;
-            if (!has_wild) return 0;
+                for (int k = 0; k < s->arms[i].npats; k++) {
+                    int pk = s->arms[i].pats[k].kind;
+                    if (pk == 0 || pk == 9) has_wild = 1;
+                    else if (pk == 5) has_ok = 1;
+                    else if (pk == 6) has_err = 1;
+                    else if (pk == 7) has_some = 1;
+                    else if (pk == 8) has_none = 1;
+                    else if (pk == 3) {
+                        if (s->arms[i].pats[k].b) has_true = 1;
+                        else has_false = 1;
+                    }
+                }
+            if (!has_wild && !((has_ok && has_err) || (has_some && has_none) ||
+                               (has_true && has_false)))
+                return 0;
             for (int i = 0; i < s->narms; i++)
                 if (!stmt_returns(s->arms[i].body)) return 0;
             return 1;

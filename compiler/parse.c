@@ -212,9 +212,9 @@ static Type *parse_type(P *p) {
     else if (strcmp(name, "Db") == 0) t = mk_type(p, TY_DB, name, NULL, NULL);
     else if (strcmp(name, "HttpServer") == 0)
         t = mk_type(p, TY_SERVER, name, NULL, NULL);
-    else if (strcmp(name, "HttpRequest") == 0)
+    else if (strcmp(name, "HttpRequest") == 0 || strcmp(name, "Request") == 0)
         t = mk_type(p, TY_HTTPREQ, name, NULL, NULL);
-    else if (strcmp(name, "HttpResponse") == 0)
+    else if (strcmp(name, "HttpResponse") == 0 || strcmp(name, "Response") == 0)
         t = mk_type(p, TY_HTTPRESP, name, NULL, NULL);
     else if (strcmp(name, "Fn") == 0) t = mk_type(p, TY_FN, name, NULL, NULL);
     else if (strcmp(name, "List") == 0) {

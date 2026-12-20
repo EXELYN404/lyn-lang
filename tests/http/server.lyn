@@ -1,0 +1,39 @@
+import std.io
+import std.json
+
+fn health(req: Request) -> Response {
+    return http.json(200, r#"{"ok":true,"engine":"lyn"}"#)
+}
+
+fn user(req: Request) -> Response {
+    let id = req.param("id").unwrap_or("0")
+    return http.json(200, r#"{"id":""# + id + r#"","active":true}"#)
+}
+
+fn echo(req: Request) -> Response {
+    let parsed = json.decode(req.body)
+    match parsed {
+        ok(v) => {
+            let name = json.get_str(v, "name").unwrap_or("anonymous")
+            return http.json(200, r#"{"hello":""# + name + r#""}"#)
+        }
+        err(e) => return http.json(400, r#"{"error":"bad json"}"#)
+    }
+}
+
+fn stats(req: Request) -> Response {
+    let mut acc = 0
+    for i in 0..1000 { acc = acc + i }
+    return http.json(200, r#"{"sum":"# + acc.to_str() + "}")
+}
+
+fn main() -> int {
+    let port = io.env("LYN_PORT").unwrap_or("8098").to_int()
+    let srv = http.server()
+    srv.get("/health", health)
+    srv.get("/users/:id", user)
+    srv.post("/echo", echo)
+    srv.get("/stats", stats)
+    let rc = http.serve(srv, port)?
+    return 0
+}
