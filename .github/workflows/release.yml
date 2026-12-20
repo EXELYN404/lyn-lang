@@ -20,7 +20,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential python3 curl libcurl4-openssl-dev libssl-dev zlib1g-dev z3 libz3-dev
           sudo apt-get install -y clang lld wasi-libc || true
-          sudo apt-get install -y libclang-rt-18-dev-wasm32 || sudo apt-get install -y libclang-rt-17-dev-wasm32 || true
+          CLANG_MAJOR="$(clang -dumpversion | cut -d. -f1)"
+          sudo apt-get install -y "libclang-rt-${CLANG_MAJOR}-dev-wasm32" \
+            || sudo apt-get install -y libclang-rt-18-dev-wasm32 \
+            || sudo apt-get install -y libclang-rt-17-dev-wasm32 || true
           cc --version | head -1
           clang --version | head -1 || true
       - name: Build compiler
