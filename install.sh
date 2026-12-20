@@ -1,7 +1,7 @@
 #!/bin/sh
 # Copyright 2026 Exelyn-Research. Apache-2.0.
 # Lyn installer for a local checkout, an extracted release tarball, or:
-#   curl -fsSL https://raw.githubusercontent.com/EXELYN404/lyn-lang/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/EXELYN404/lyn-lang/v1.0.0/install.sh | sh
 set -eu
 
 REPO="${LYN_REPO:-EXELYN404/lyn-lang}"
@@ -85,7 +85,7 @@ else
             url="$LYN_RELEASE_URL"
         else
             tag=$(resolve_tag)
-            url="https://github.com/$REPO/releases/download/$tag/$ASSET?raw=1"
+            url="https://github.com/$REPO/releases/download/$tag/$ASSET?raw=1&ts=$(date +%s)"
         fi
         archive="$TMP_DIR/$ASSET"
         if download "$url" "$archive" 2>/dev/null && tar -xzf "$archive" -C "$TMP_DIR" 2>/dev/null; then
