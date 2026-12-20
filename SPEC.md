@@ -2,12 +2,12 @@
   <img src="assets/logo.svg" width="48" height="48" alt="Lyn">
 </p>
 
-# Lyn Language Specification — v1.0.2
+# Lyn Language Specification — v1.0.3
 
 **Exelyn-Research** · file extension `.lyn` · CLI binary `lyn`
 
 Lyn is a statically typed, contract-verified, compiled language engineered for
-**autonomous AI agents**. It compiles `.lyn` source to native standalone binaries
+**automated development workflows**. It compiles `.lyn` source to native standalone binaries
 through a small C11 compiler: `Lexer → Parser (AST) → Type & Contract Verifier →
 ARC Pass → C99 Emitter → cc`. No LLVM, no Rust toolchain, no GC.
 
@@ -15,7 +15,7 @@ Design priorities, in order:
 
 1. **Contract-based correctness** — `requires` / `ensures` / `invariant` are
    first-class, statically analysed where possible and proven at runtime
-   otherwise, with machine-readable diagnostics for agent self-healing loops.
+   otherwise, with machine-readable diagnostics for automated self-healing loops.
 2. **Token efficiency** — minimal punctuation, interpolation, `?`, pipelines.
 3. **Deterministic memory safety** — reference counting with scope destructors;
    no lifetime annotations.
@@ -31,13 +31,28 @@ Design priorities, in order:
 | `lyn build <file.lyn> [-o out] [--release]` | Emits a native binary (`--release` = `-O2 -s`, stripped) |
 | `lyn verify <file.lyn> [--ai-json]` | Type + contract verification only; no code generation |
 | `lyn fmt <file.lyn> [--check]` | Deterministic canonical formatting |
+| `lyn doc [--ai]` | Compact language and standard-library reference |
+| `lyn doctor` | Report version, `LYN_HOME`, C compiler, sanitizers, and readiness |
+| `lyn add <git-url>[@tag]` | Install a content-addressed Git dependency |
+| `lyn fetch` | Restore dependencies recorded in `lyn.toml` |
+| `lyn update [--check] [--version <tag>]` | Check for or install a verified release; pin or roll back with a tag |
+| `lyn upgrade` | Alias for `lyn update` |
 | `lyn version` / `lyn help` | Toolchain info |
+
+`lyn update` queries the latest GitHub release, compares it with the running
+version, downloads `lyn-linux-x86_64.tar.gz`, verifies its published SHA-256,
+and atomically replaces `bin/lyn`, `share/lyn/runtime`, `share/lyn/std`,
+`share/lyn/editors`, and `share/lyn/SPEC.md`. The active prefix is derived from
+the running binary (`/usr/local/bin/lyn` → `/usr/local`); `LYN_PREFIX` overrides
+it. `LYN_REPO`, `LYN_API_URL`, and `LYN_RELEASE_URL` support mirrors and offline
+test servers. `lyn update --check` never writes files, and
+`lyn update --version <tag>` installs a specific release for pinning or rollback.
 
 `lyn verify --ai-json` prints one JSON document to stdout:
 
 ```json
 {
-  "tool": "lyn", "version": "1.0.2", "file": "src/main.lyn",
+  "tool": "lyn", "version": "1.0.3", "file": "src/main.lyn",
   "ok": false, "errors": 1, "warnings": 0,
   "diagnostics": [
     {

@@ -1575,7 +1575,7 @@ fn h_events(req: Request) -> Response {
         }
     }
     let mut ev: List<str> = []
-    ev.push(sse_event("info", "lyn verify --ai-json  (runtime " + "1.0.2" + ")"))
+    ev.push(sse_event("info", "lyn verify --ai-json  (runtime " + "1.0.3" + ")"))
     ev.push(sse_event("info", "agent: " + name + " · model lyn-verify-1"))
     ev.push(sse_event("t", "parse   src/agent.lyn ........ 1.2 ms"))
     ev.push(sse_event("t", "typecheck ................... 0.8 ms"))

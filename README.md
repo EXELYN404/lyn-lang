@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Exelyn-Research/lyn-lang/releases/tag/v1.0.2"><img src="https://img.shields.io/badge/release-v1.0.2-0284C7?style=flat-square" alt="Release v1.0.2"></a>
+  <a href="https://github.com/Exelyn-Research/lyn-lang/releases/tag/v1.0.3"><img src="https://img.shields.io/badge/release-v1.0.3-0284C7?style=flat-square" alt="Release v1.0.3"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0F172A?style=flat-square" alt="License Apache-2.0"></a>
   <img src="https://img.shields.io/badge/platform-Linux%20x86__64-0F172A?style=flat-square" alt="Platform Linux x86_64">
   <img src="https://img.shields.io/badge/compiler-351%20KB-0F172A?style=flat-square" alt="Compiler 351 KB">
@@ -16,6 +16,7 @@
 
 <p align="center">
   <a href="#quickstart">Quickstart</a> ·
+  <a href="#update-lyn">Update</a> ·
   <a href="#contracts">Contracts</a> ·
   <a href="#proving">Proving</a> ·
   <a href="#packages">Packages</a> ·
@@ -42,7 +43,7 @@ The compiler is a single C11 executable. There is no LLVM dependency and no runt
 On Linux x86_64, install with one command:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.0.2/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.0.3/install.sh | sh
 ```
 
 The script detects whether it is running from a checkout, an extracted release tarball, or a pipe. With no local files it downloads the latest release, installs `lyn` plus `runtime/`, `std/`, and `SPEC.md`, then runs `lyn doctor`. On macOS and non-x86_64 hosts it builds from source with the system C compiler.
@@ -59,8 +60,8 @@ lyn doctor
 Pin a release or choose a prefix:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.0.2/install.sh | LYN_VERSION=v1.0.2 sh
-curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.0.2/install.sh | LYN_PREFIX="$HOME/.local" sh
+curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.0.3/install.sh | LYN_VERSION=v1.0.3 sh
+curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.0.3/install.sh | LYN_PREFIX="$HOME/.local" sh
 ```
 
 `install.sh` installs the compiler to `/usr/local/bin/lyn` when run as root, or `~/.local/bin/lyn` otherwise. It places `runtime/`, `std/`, and `SPEC.md` under the matching `share/lyn` prefix. The only host dependency for compiling Lyn programs is a C11 compiler: `cc`, `gcc`, or `clang`.
@@ -103,7 +104,7 @@ lyn doctor
 ```
 
 ```text
-lyn doctor — 1.0.2
+lyn doctor — 1.0.3
   LYN_HOME         : /home/you/.local/share/lyn (LYN_HOME)
   runtime          : /home/you/.local/share/lyn/runtime
   std              : /home/you/.local/share/lyn/std
@@ -114,6 +115,19 @@ lyn doctor — 1.0.2
 ```
 
 Runtime and stdlib resolution is global: `LYN_HOME` first, then `../share/lyn` relative to the `lyn` executable, then `/usr/local/share/lyn`.
+
+### Update Lyn
+
+`lyn update` queries the latest GitHub release, compares it with the running version, verifies the release SHA-256, and replaces the active prefix atomically. `lyn upgrade` is an alias.
+
+```sh
+lyn update --check
+lyn update
+lyn update --version v1.0.2   # pin or roll back
+lyn upgrade
+```
+
+The active prefix comes from the running binary: `/usr/local/bin/lyn` maps to `/usr/local`, and `~/.local/bin/lyn` maps to `~/.local`. Set `LYN_PREFIX` for a custom install. `LYN_API_URL` and `LYN_RELEASE_URL` point the check and download at a mirror or test server; `LYN_REPO` changes the repository slug.
 
 ---
 
@@ -255,7 +269,7 @@ $ lyn verify src/transfer.lyn --ai-json
 }
 ```
 
-Every diagnostic carries a stable code (`E1xxx` syntax, `E2xxx` contracts, `E3xxx` types), a source location, and a hint. An agent can read the object, change one call site, and re-run the verifier without parsing compiler prose.
+Every diagnostic carries a stable code (`E1xxx` syntax, `E2xxx` contracts, `E3xxx` types), a source location, and a hint. A tool can read the object, change one call site, and re-run the verifier without parsing compiler prose.
 
 `lyn doc --ai` prints a compact language and stdlib reference for that same loop:
 
@@ -342,20 +356,20 @@ Responses expose `status()`, `text()`, and `header(name)`. `http.stream_post(url
 
 <a id="profile"></a>
 
-Lyn 1.0.2 is measured on a release build with `cc -O2` on a 4-core x86_64 Linux host. The harness is reproducible with `./benchmarks/run_benchmarks.sh`; raw results live in `benchmarks/results.md`.
+Lyn 1.0.3 is measured on a release build with `cc -O2` on a 4-core x86_64 Linux host. The harness is reproducible with `./benchmarks/run_benchmarks.sh`; raw results live in `benchmarks/results.md`.
 
 <p align="center">
-  <img src="assets/metrics.svg" alt="Lyn v1.0.2 measured profile: 120 ms compile, 26 MB peak RSS, 99 KB CLI binary, 25,290 req/s at 0.447 ms p99" width="100%">
+  <img src="assets/metrics.svg" alt="Lyn v1.0.3 measured profile: 121 ms compile, 26 MB peak RSS, 99 KB CLI binary, 25,782 req/s at 0.898 ms p99" width="100%">
 </p>
 
-| Lyn v1.0.2, release build | Measured |
+| Lyn v1.0.3, release build | Measured |
 | --- | ---: |
-| Compile, recursive `fib(32)` | **120 ms** |
+| Compile, recursive `fib(32)` | **121 ms** |
 | Peak compile RSS | **26 MB** |
 | CLI binary, `-O2 -s` | **99 KB** |
 | Full SaaS binary, SPA + contracts | **183 KB** |
-| HTTP throughput, 5,000 keep-alive requests | **25,290 req/s** |
-| HTTP p99 latency | **0.447 ms** |
+| HTTP throughput, 5,000 keep-alive requests | **25,782 req/s** |
+| HTTP p99 latency | **0.898 ms** |
 | Endurance soak | **147,950 requests at 2.08 MB flat RSS** |
 | Full SaaS build | **0.55 s** |
 | Compiler binary, `-O2 -s` | **351 KB** |
@@ -395,6 +409,8 @@ Lyn occupies a deliberate point in this space: a 351 KB compiler, millisecond bu
 | `lyn doctor` | Report version, `LYN_HOME`, C compiler, ASan support, readiness |
 | `lyn add <url>[@tag]` | Install a Git dependency into the content-addressed cache |
 | `lyn fetch` | Restore dependencies recorded in `lyn.lock` |
+| `lyn update [--check] [--version <tag>]` | Check for or install a verified release; pin or roll back with a tag |
+| `lyn upgrade` | Alias for `lyn update` |
 
 </details>
 

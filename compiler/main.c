@@ -1,6 +1,7 @@
-/* main.c — the Lyn 1.0.1 `lyn` command line driver. */
+/* main.c — the Lyn command line driver. */
 #include "lyn.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <limits.h>
@@ -24,10 +25,12 @@ static void usage(void) {
     printf("  lyn build <file.lyn> [-o out] [--release] [--asan] [--ubsan] [--prove]\n");
     printf("  lyn verify <file.lyn> [--ai-json] [--prove]\n");
     printf("  lyn fmt <file.lyn> [--check]  deterministic formatter\n");
-    printf("  lyn doc [--ai]                reference for humans and LLM agents\n");
+    printf("  lyn doc [--ai]                compact reference for humans and tooling\n");
     printf("  lyn doctor                    check LYN_HOME, compiler and sanitizers\n");
     printf("  lyn add <git-url>[@tag]       content-addressed dependency install\n");
     printf("  lyn fetch                     restore dependencies from lyn.toml\n");
+    printf("  lyn update [--check] [--version <tag>]\n");
+    printf("  lyn upgrade                   alias for lyn update\n");
     printf("  lyn version\n");
 }
 
@@ -875,7 +878,11 @@ static int cmd_doc(int ai) {
     printf("RATE       srv.rate_limit(prefix, max_requests, window_sec) -> 429 + Retry-After\n");
     printf("CLI        lyn init P | lyn run F | lyn build F -o B --release [--offline]\n");
     printf("           lyn verify F --ai-json [--prove] | lyn add URL[@tag] | lyn fetch\n");
-    printf("           lyn fmt F | lyn doc --ai | lyn doctor\n\n");
+    printf("           lyn update [--check] [--version TAG] | lyn upgrade\n");
+    printf("           lyn fmt F | lyn doc --ai | lyn doctor\n");
+    printf("UPDATE     lyn update checks GitHub, verifies the release SHA-256, and\n");
+    printf("           atomically replaces bin/lyn, share/lyn runtime/std/editors/SPEC.\n");
+    printf("           --check reports status only; --version TAG pins or rolls back.\n\n");
     printf("std.io     io.print(v) io.println(v) io.eprintln(v) io.read_line()->Option<str>\n");
     printf("           io.args()->List<str> io.env(k)->Option<str> io.exit(n)\n");
     printf("std.fs     fs.read_text(p)->Result<str> fs.write_text(p,s)->Result<bool>\n");
@@ -1138,9 +1145,10 @@ static int pkg_tree_hash(const char *dir, char out[65]) {
 }
 
 static void rm_rf(const char *path) {
-    char cmd[PATH_MAX * 2];
-    snprintf(cmd, sizeof cmd, "rm -rf -- '%s'", path);
-    if (system(cmd) != 0) { /* best effort */ }
+    char tool[PATH_MAX];
+    if (!find_in_path("rm", tool, sizeof tool)) return;
+    char *argv[] = {tool, "-rf", "--", (char *)path, NULL};
+    (void)run_cmd(argv);
 }
 
 static const char *pkg_root(void) {
@@ -1400,6 +1408,521 @@ static int cmd_fetch(void) {
     return rc;
 }
 
+
+/* --------------------------------------------------------------- update --- */
+/* Self-update is deliberately dependency-light: it uses the host curl/wget
+ * and tar, verifies the published SHA-256, and swaps files with rename(2)
+ * inside the target filesystem. The running binary is never overwritten in
+ * place, so Linux and macOS do not hit ETXTBSY. */
+
+static const char *update_basename(const char *p) {
+    const char *s = strrchr(p, '/');
+    return s ? s + 1 : p;
+}
+
+static void tag_without_v(const char *in, char *out, size_t cap) {
+    const char *p = in ? in : "";
+    while (*p == 'v' || *p == 'V') p++;
+    snprintf(out, cap, "%s", p);
+}
+
+static int version_cmp(const char *a, const char *b) {
+    int av[3] = {0, 0, 0}, bv[3] = {0, 0, 0};
+    char an[256], bn[256];
+    tag_without_v(a, an, sizeof an);
+    tag_without_v(b, bn, sizeof bn);
+    sscanf(an, "%d.%d.%d", &av[0], &av[1], &av[2]);
+    sscanf(bn, "%d.%d.%d", &bv[0], &bv[1], &bv[2]);
+    for (int i = 0; i < 3; i++) {
+        if (av[i] < bv[i]) return -1;
+        if (av[i] > bv[i]) return 1;
+    }
+    return 0;
+}
+
+static int valid_tag(const char *tag) {
+    if (!tag || !*tag) return 0;
+    for (const char *p = tag; *p; p++)
+        if (!isalnum((unsigned char)*p) && *p != '.' && *p != '-' && *p != '_')
+            return 0;
+    return 1;
+}
+
+static int normalize_tag(const char *in, char *out, size_t cap) {
+    if (!in || !*in || strlen(in) + 2 > cap) return -1;
+    if (in[0] == 'v' || in[0] == 'V')
+        snprintf(out, cap, "%s", in);
+    else
+        snprintf(out, cap, "v%s", in);
+    return valid_tag(out) ? 0 : -1;
+}
+
+static int make_update_temp(char *out, size_t cap) {
+    const char *tmp = getenv("TMPDIR");
+    if (!tmp || !*tmp) tmp = "/tmp";
+    snprintf(out, cap, "%s/lyn-update-XXXXXX", tmp);
+    return mkdtemp(out) ? 0 : -1;
+}
+
+static int sha256_file(const char *path, char out[65]) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    Sha256 s;
+    sha256_init(&s);
+    unsigned char buf[8192];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) sha256_update(&s, buf, n);
+    int bad = ferror(f);
+    fclose(f);
+    if (bad) return -1;
+    sha256_final(&s, out);
+    return 0;
+}
+
+static int download_file(const char *url, const char *out) {
+    char tool[PATH_MAX];
+    if (find_in_path("curl", tool, sizeof tool)) {
+        char *argv[] = {tool, "-fsSL", "--retry", "2", "--connect-timeout",
+                        "15", "-o", (char *)out, (char *)url, NULL};
+        return run_cmd(argv);
+    }
+    if (find_in_path("wget", tool, sizeof tool)) {
+        char *argv[] = {tool, "-qO", (char *)out, (char *)url, NULL};
+        return run_cmd(argv);
+    }
+    fprintf(stderr, "lyn: curl or wget is required to update\n");
+    return -1;
+}
+
+static int fetch_latest_tag(char *out, size_t cap) {
+    const char *api = getenv("LYN_API_URL");
+    const char *repo = getenv("LYN_REPO");
+    if (!api || !*api) api = "https://api.github.com";
+    if (!repo || !*repo) repo = "Exelyn-Research/lyn-lang";
+    char base[PATH_MAX];
+    snprintf(base, sizeof base, "%s", api);
+    size_t n = strlen(base);
+    while (n > 0 && base[n - 1] == '/') base[--n] = 0;
+
+    char url[PATH_MAX * 3];
+    snprintf(url, sizeof url, "%s/repos/%s/releases/latest", base, repo);
+
+    char tmp[PATH_MAX];
+    if (make_update_temp(tmp, sizeof tmp) != 0) {
+        fprintf(stderr, "lyn: cannot create a temporary directory\n");
+        return -1;
+    }
+    char meta[PATH_MAX * 3];
+    snprintf(meta, sizeof meta, "%s/release.json", tmp);
+    if (download_file(url, meta) != 0) {
+        fprintf(stderr, "lyn: cannot query releases at %s\n", url);
+        rm_rf(tmp);
+        return -1;
+    }
+    size_t len = 0;
+    char *json = read_file(meta, &len);
+    if (!json) {
+        fprintf(stderr, "lyn: release metadata is empty\n");
+        rm_rf(tmp);
+        return -1;
+    }
+    char *p = strstr(json, "\"tag_name\"");
+    char *tag = NULL;
+    if (p) {
+        p = strchr(p, ':');
+        if (p) p = strchr(p, '"');
+        if (p) {
+            char *end = strchr(p + 1, '"');
+            if (end && (size_t)(end - p - 1) < cap) {
+                *end = 0;
+                tag = p + 1;
+            }
+        }
+    }
+    if (!tag || !*tag) {
+        fprintf(stderr, "lyn: release metadata has no tag_name\n");
+        free(json);
+        rm_rf(tmp);
+        return -1;
+    }
+    snprintf(out, cap, "%s", tag);
+    free(json);
+    rm_rf(tmp);
+    return 0;
+}
+
+static void expand_release_template(const char *tpl, const char *tag,
+                                    const char *asset, Buf *out) {
+    const char *p = tpl;
+    while (*p) {
+        if (!strncmp(p, "{tag}", 5)) {
+            buf_puts(out, tag);
+            p += 5;
+        } else if (!strncmp(p, "{version}", 9)) {
+            const char *v = tag;
+            while (*v == 'v' || *v == 'V') v++;
+            buf_puts(out, v);
+            p += 9;
+        } else if (!strncmp(p, "{asset}", 7)) {
+            buf_puts(out, asset);
+            p += 7;
+        } else {
+            buf_putc(out, *p++);
+        }
+    }
+}
+
+static void release_urls(const char *tag, char *archive, size_t acap,
+                         char *checksum, size_t ccap) {
+    const char *asset = "lyn-linux-x86_64.tar.gz";
+    const char *repo = getenv("LYN_REPO");
+    const char *override = getenv("LYN_RELEASE_URL");
+    const char *api = getenv("LYN_API_URL");
+    if (!repo || !*repo) repo = "Exelyn-Research/lyn-lang";
+
+    Buf b;
+    buf_init(&b);
+    if (override && *override) {
+        size_t n = strlen(override);
+        if (override[n - 1] == '/') {
+            buf_puts(&b, override);
+            buf_puts(&b, asset);
+        } else {
+            expand_release_template(override, tag, asset, &b);
+        }
+    } else if (api && *api && strcmp(api, "https://api.github.com") != 0) {
+        char base[PATH_MAX];
+        snprintf(base, sizeof base, "%s", api);
+        size_t n = strlen(base);
+        while (n > 0 && base[n - 1] == '/') base[--n] = 0;
+        buf_printf(&b, "%s/releases/download/%s/%s", base, tag, asset);
+    } else {
+        buf_printf(&b, "https://github.com/%s/releases/download/%s/%s",
+                   repo, tag, asset);
+    }
+    snprintf(archive, acap, "%s", b.data ? b.data : "");
+    snprintf(checksum, ccap, "%s.sha256", archive);
+    buf_free(&b);
+}
+
+static int verify_checksum(const char *archive, const char *checksum_path) {
+    size_t len = 0;
+    char *text = read_file(checksum_path, &len);
+    if (!text) {
+        fprintf(stderr, "lyn: cannot read checksum file %s\n", checksum_path);
+        return -1;
+    }
+    char *p = text;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (!strncmp(p, "sha256:", 7)) p += 7;
+    char expected[65];
+    size_t n = 0;
+    while (n < 64 && p[n] && strchr("0123456789abcdefABCDEF", p[n])) n++;
+    if (n != 64) {
+        fprintf(stderr, "lyn: checksum file is malformed\n");
+        free(text);
+        return -1;
+    }
+    for (size_t i = 0; i < 64; i++)
+        expected[i] = (char)tolower((unsigned char)p[i]);
+    expected[64] = 0;
+    char actual[65];
+    if (sha256_file(archive, actual) != 0) {
+        fprintf(stderr, "lyn: cannot hash %s\n", archive);
+        free(text);
+        return -1;
+    }
+    if (strcmp(expected, actual) != 0) {
+        fprintf(stderr, "lyn: checksum verification failed for %s\n", archive);
+        fprintf(stderr, "lyn: expected %s, got %s\n", expected, actual);
+        free(text);
+        return -1;
+    }
+    free(text);
+    return 0;
+}
+
+static int find_release_root(const char *tmp, char *out, size_t cap) {
+    char cand[PATH_MAX * 3];
+    snprintf(cand, sizeof cand, "%s/bin/lyn", tmp);
+    if (is_file(cand)) {
+        snprintf(out, cap, "%s", tmp);
+        return 0;
+    }
+    DIR *d = opendir(tmp);
+    if (!d) return -1;
+    struct dirent *e;
+    int found = -1;
+    while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        snprintf(cand, sizeof cand, "%s/%s/bin/lyn", tmp, e->d_name);
+        if (is_file(cand)) {
+            snprintf(out, cap, "%s/%s", tmp, e->d_name);
+            found = 0;
+            break;
+        }
+    }
+    closedir(d);
+    return found;
+}
+
+static int copy_file_mode(const char *src, const char *dst, mode_t mode) {
+    size_t len = 0;
+    char *data = read_file(src, &len);
+    if (!data) return -1;
+    int rc = write_file(dst, data, len);
+    free(data);
+    if (rc != 0) return -1;
+    if (chmod(dst, mode) != 0) return -1;
+    return 0;
+}
+
+static int atomic_install_file(const char *src, const char *dst, mode_t mode) {
+    char tmp[PATH_MAX * 3];
+    snprintf(tmp, sizeof tmp, "%s.lyn-new.%ld", dst, (long)getpid());
+    unlink(tmp);
+    if (copy_file_mode(src, tmp, mode) != 0) {
+        unlink(tmp);
+        return -1;
+    }
+    if (rename(tmp, dst) != 0) {
+        fprintf(stderr, "lyn: cannot replace %s: %s\n", dst, strerror(errno));
+        unlink(tmp);
+        return -1;
+    }
+    return 0;
+}
+
+static int replace_dir(const char *src, const char *dst, const char *stage_root) {
+    char stage[PATH_MAX * 4], backup[PATH_MAX * 4], tool[PATH_MAX];
+    snprintf(stage, sizeof stage, "%s/%s", stage_root, update_basename(dst));
+    snprintf(backup, sizeof backup, "%s.lyn-old.%ld", dst, (long)getpid());
+    rm_rf(stage);
+    if (!find_in_path("cp", tool, sizeof tool)) {
+        fprintf(stderr, "lyn: cp is required to update\n");
+        return -1;
+    }
+    char *cp_argv[] = {tool, "-R", (char *)src, stage, NULL};
+    if (run_cmd(cp_argv) != 0) {
+        fprintf(stderr, "lyn: cannot stage %s\n", src);
+        return -1;
+    }
+    rm_rf(backup);
+    int had = is_dir(dst);
+    if (had && rename(dst, backup) != 0) {
+        fprintf(stderr, "lyn: cannot move %s aside: %s\n", dst, strerror(errno));
+        rm_rf(stage);
+        return -1;
+    }
+    if (rename(stage, dst) != 0) {
+        fprintf(stderr, "lyn: cannot install %s: %s\n", dst, strerror(errno));
+        if (had) rename(backup, dst);
+        rm_rf(stage);
+        return -1;
+    }
+    if (had) rm_rf(backup);
+    return 0;
+}
+
+static int detect_update_prefix(char *out, size_t cap) {
+    const char *env = getenv("LYN_PREFIX");
+    if (env && *env) {
+        snprintf(out, cap, "%s", env);
+        size_t n = strlen(out);
+        while (n > 1 && out[n - 1] == '/') out[--n] = 0;
+        return 0;
+    }
+    char exe[PATH_MAX], real[PATH_MAX];
+    if (exe_path(exe, sizeof exe) != 0 || !realpath(exe, real)) {
+        fprintf(stderr, "lyn: cannot locate the running binary\n");
+        return -1;
+    }
+    char dir[PATH_MAX];
+    snprintf(dir, sizeof dir, "%s", real);
+    char *slash = strrchr(dir, '/');
+    if (!slash) {
+        fprintf(stderr, "lyn: cannot detect installation prefix; set LYN_PREFIX\n");
+        return -1;
+    }
+    *slash = 0;
+    if (strcmp(update_basename(dir), "bin") != 0) {
+        fprintf(stderr, "lyn: cannot detect installation prefix; set LYN_PREFIX\n");
+        return -1;
+    }
+    slash = strrchr(dir, '/');
+    if (!slash) {
+        fprintf(stderr, "lyn: cannot detect installation prefix; set LYN_PREFIX\n");
+        return -1;
+    }
+    *slash = 0;
+    if (!dir[0]) snprintf(dir, sizeof dir, "/");
+    snprintf(out, cap, "%s", dir);
+    return 0;
+}
+
+static int run_installed_doctor(const char *prefix) {
+    char bin[PATH_MAX * 3], home[PATH_MAX * 3];
+    snprintf(bin, sizeof bin, "%s/bin/lyn", prefix);
+    snprintf(home, sizeof home, "%s/share/lyn", prefix);
+    char *saved = NULL;
+    const char *old = getenv("LYN_HOME");
+    if (old) saved = strdup(old);
+    setenv("LYN_HOME", home, 1);
+    fflush(stdout);
+    char *argv[] = {bin, "doctor", NULL};
+    int rc = run_cmd(argv);
+    if (saved) {
+        setenv("LYN_HOME", saved, 1);
+        free(saved);
+    } else {
+        unsetenv("LYN_HOME");
+    }
+    return rc;
+}
+
+static int install_release(const char *tag, const char *prefix, const char *tmp) {
+    char archive_url[PATH_MAX * 3], checksum_url[PATH_MAX * 4];
+    release_urls(tag, archive_url, sizeof archive_url,
+                 checksum_url, sizeof checksum_url);
+    char archive[PATH_MAX * 3], checksum[PATH_MAX * 4];
+    snprintf(archive, sizeof archive, "%s/lyn-linux-x86_64.tar.gz", tmp);
+    snprintf(checksum, sizeof checksum, "%s/lyn-linux-x86_64.tar.gz.sha256", tmp);
+    printf("lyn: downloading %s\n", archive_url);
+    if (download_file(archive_url, archive) != 0) {
+        fprintf(stderr, "lyn: cannot download release archive\n");
+        return -1;
+    }
+    if (download_file(checksum_url, checksum) != 0) {
+        fprintf(stderr, "lyn: cannot download checksum for %s\n", tag);
+        return -1;
+    }
+    if (verify_checksum(archive, checksum) != 0) return -1;
+
+    char tar[PATH_MAX];
+    if (!find_in_path("tar", tar, sizeof tar)) {
+        fprintf(stderr, "lyn: tar is required to update\n");
+        return -1;
+    }
+    char *tar_argv[] = {tar, "-xzf", archive, "-C", (char *)tmp, NULL};
+    if (run_cmd(tar_argv) != 0) {
+        fprintf(stderr, "lyn: cannot extract release archive\n");
+        return -1;
+    }
+    char root[PATH_MAX * 3];
+    if (find_release_root(tmp, root, sizeof root) != 0) {
+        fprintf(stderr, "lyn: release archive has no bin/lyn\n");
+        return -1;
+    }
+    char src[PATH_MAX * 4];
+    snprintf(src, sizeof src, "%s/runtime", root);
+    if (!is_dir(src)) {
+        fprintf(stderr, "lyn: release archive has no runtime/\n");
+        return -1;
+    }
+    char stdsrc[PATH_MAX * 4];
+    snprintf(stdsrc, sizeof stdsrc, "%s/std", root);
+    if (!is_dir(stdsrc)) {
+        fprintf(stderr, "lyn: release archive has no std/\n");
+        return -1;
+    }
+    char spec[PATH_MAX * 4];
+    snprintf(spec, sizeof spec, "%s/SPEC.md", root);
+    if (!is_file(spec)) {
+        fprintf(stderr, "lyn: release archive has no SPEC.md\n");
+        return -1;
+    }
+
+    char bin_dir[PATH_MAX * 3], share[PATH_MAX * 3], stage_root[PATH_MAX * 4];
+    snprintf(bin_dir, sizeof bin_dir, "%s/bin", prefix);
+    snprintf(share, sizeof share, "%s/share/lyn", prefix);
+    if (mkdir_p(bin_dir) != 0 || mkdir_p(share) != 0) {
+        fprintf(stderr, "lyn: cannot create installation directories under %s\n", prefix);
+        return -1;
+    }
+    snprintf(stage_root, sizeof stage_root, "%s/.update.%ld", share, (long)getpid());
+    rm_rf(stage_root);
+    if (mkdir_p(stage_root) != 0) {
+        fprintf(stderr, "lyn: cannot create staging directory\n");
+        return -1;
+    }
+
+    int rc = -1;
+    char dst[PATH_MAX * 4];
+    snprintf(dst, sizeof dst, "%s/runtime", share);
+    if (replace_dir(src, dst, stage_root) != 0) goto done;
+    snprintf(dst, sizeof dst, "%s/std", share);
+    if (replace_dir(stdsrc, dst, stage_root) != 0) goto done;
+    char editors[PATH_MAX * 4];
+    snprintf(editors, sizeof editors, "%s/editors", root);
+    if (is_dir(editors)) {
+        snprintf(dst, sizeof dst, "%s/editors", share);
+        if (replace_dir(editors, dst, stage_root) != 0) goto done;
+    }
+    snprintf(dst, sizeof dst, "%s/SPEC.md", share);
+    if (atomic_install_file(spec, dst, 0644) != 0) goto done;
+    char newbin[PATH_MAX * 4];
+    snprintf(newbin, sizeof newbin, "%s/bin/lyn", root);
+    snprintf(dst, sizeof dst, "%s/lyn", bin_dir);
+    if (atomic_install_file(newbin, dst, 0755) != 0) goto done;
+    rc = 0;
+
+done:
+    rm_rf(stage_root);
+    return rc;
+}
+
+static int cmd_update(int check, const char *requested) {
+    char target[256];
+    int pinned = requested && *requested;
+    if (pinned) {
+        if (normalize_tag(requested, target, sizeof target) != 0) {
+            fprintf(stderr, "lyn: invalid version tag\n");
+            return 1;
+        }
+    } else if (fetch_latest_tag(target, sizeof target) != 0) {
+        return 1;
+    }
+    if (!valid_tag(target)) {
+        fprintf(stderr, "lyn: release tag is not valid\n");
+        return 1;
+    }
+
+    int cmp = version_cmp(target, LYN_VERSION);
+    if (cmp == 0) {
+        printf("lyn %s is already up to date\n", LYN_VERSION);
+        return 0;
+    }
+    if (!pinned && cmp < 0) {
+        printf("lyn %s is already up to date\n", LYN_VERSION);
+        return 0;
+    }
+    if (check) {
+        if (pinned)
+            printf("lyn %s is installed; %s is requested\n", LYN_VERSION, target);
+        else
+            printf("lyn %s can update to %s\n", LYN_VERSION, target);
+        return 0;
+    }
+
+    char prefix[PATH_MAX];
+    if (detect_update_prefix(prefix, sizeof prefix) != 0) return 1;
+    printf("lyn: %s %s\n", cmp > 0 ? "updating to" : "switching to", target);
+
+    char tmp[PATH_MAX];
+    if (make_update_temp(tmp, sizeof tmp) != 0) {
+        fprintf(stderr, "lyn: cannot create a temporary directory\n");
+        return 1;
+    }
+    int rc = install_release(target, prefix, tmp);
+    rm_rf(tmp);
+    if (rc != 0) return 1;
+
+    printf("lyn: updated %s/bin/lyn\n", prefix);
+    printf("lyn: running doctor\n");
+    return run_installed_doctor(prefix) == 0 ? 0 : 1;
+}
+
+
 /* ---------------------------------------------------------------- main --- */
 int main(int argc, char **argv) {
     if (argc < 2) {
@@ -1417,6 +1940,25 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (!strcmp(cmd, "doctor")) return cmd_doctor();
+    if (!strcmp(cmd, "update") || !strcmp(cmd, "upgrade")) {
+        int check = 0;
+        const char *version = NULL;
+        for (int i = 2; i < argc; i++) {
+            if (!strcmp(argv[i], "--check")) {
+                check = 1;
+            } else if (!strcmp(argv[i], "--version") && i + 1 < argc) {
+                version = argv[++i];
+            } else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
+                printf("usage: lyn update [--check] [--version <tag>]\n");
+                printf("       lyn upgrade [--check] [--version <tag>]\n");
+                return 0;
+            } else {
+                fprintf(stderr, "lyn: unknown update option `%s`\n", argv[i]);
+                return 1;
+            }
+        }
+        return cmd_update(check, version);
+    }
     if (!strcmp(cmd, "add")) {
         if (argc < 3) {
             fprintf(stderr, "lyn: add needs a git URL\n");

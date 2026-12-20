@@ -41,6 +41,8 @@ jobs:
         run: python3 tests/prove_test.py
       - name: Package manager regression
         run: python3 tests/pkg_test.py
+      - name: Self-update regression
+        run: python3 tests/self_update_test.py
       - name: Compiler generated-C regression
         run: python3 tests/compiler_regressions_test.py
       - name: Round 3 - HTTP concurrency

@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define LYN_VERSION "1.0.2"
+#define LYN_VERSION "1.0.3"
 
 /* ------------------------------------------------------------- arena ---- */
 typedef struct ArenaBlock {
