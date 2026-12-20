@@ -44,6 +44,14 @@ static int is_file(const char *p) {
     return p && *p && stat(p, &st) == 0 && S_ISREG(st.st_mode);
 }
 
+static void copy_path(char *dst, size_t cap, const char *src) {
+    if (!cap) return;
+    size_t n = strlen(src);
+    if (n >= cap) n = cap - 1;
+    memcpy(dst, src, n);
+    dst[n] = 0;
+}
+
 static int exe_path(char *out, size_t cap) {
 #ifdef __APPLE__
     uint32_t n = (uint32_t)cap;
@@ -73,7 +81,8 @@ static void resolve_lyn_home(void) {
             char cand[PATH_MAX + 32];
             snprintf(cand, sizeof cand, "%s/../share/lyn", dir);
             if (is_dir(cand)) {
-                realpath(cand, g_home);
+                if (!realpath(cand, g_home))
+                    copy_path(g_home, sizeof g_home, cand);
                 snprintf(g_home_src, sizeof g_home_src, "executable");
             } else if (is_dir(dir)) {
                 snprintf(g_home, sizeof g_home, "%s", dir);
@@ -224,8 +233,11 @@ static int build_runtime_objects(const char *dir, const char *srcdir, const char
             if (getenv("LYN_DEBUG")) fprintf(stderr, "lyn: %s\n", cmd);
             if (run_cmd((char *const[]){"/bin/sh", "-c", cmd, NULL}) != 0) return -1;
         }
-        strncat(objs, " ", objcap - strlen(objs) - 1);
-        strncat(objs, obj, objcap - strlen(objs) - 1);
+        size_t used = strlen(objs);
+        size_t olen = strlen(obj);
+        if (used + olen + 2 > objcap) return -1;
+        if (used) objs[used++] = ' ';
+        memcpy(objs + used, obj, olen + 1);
     }
     return 0;
 }
@@ -288,15 +300,18 @@ static int resolve_local_import(const char *importer, const char *name, char *ou
             snprintf(try2, sizeof try2, "%s/%s", bases[b], cands[c]);
             snprintf(try3, sizeof try3, "%s/src/%s.lyn", bases[b], cands[c]);
             if (is_file(try1)) {
-                realpath(try1, out);
+                if (!realpath(try1, out))
+                    copy_path(out, cap, try1);
                 return 1;
             }
             if (is_file(try2)) {
-                realpath(try2, out);
+                if (!realpath(try2, out))
+                    copy_path(out, cap, try2);
                 return 1;
             }
             if (is_file(try3)) {
-                realpath(try3, out);
+                if (!realpath(try3, out))
+                    copy_path(out, cap, try3);
                 return 1;
             }
         }
@@ -386,7 +401,7 @@ static void merge_program(Arena *a, Diags *d, Program *dst, Program *src) {
 
 static int load_one(Arena *a, Diags *d, Mods *mods, const char *path) {
     char canon[PATH_MAX];
-    if (!realpath(path, canon)) snprintf(canon, sizeof canon, "%s", path);
+    if (!realpath(path, canon)) copy_path(canon, sizeof canon, path);
     int idx = mod_find(mods, canon);
     if (idx >= 0) return idx;
     size_t len = 0;
