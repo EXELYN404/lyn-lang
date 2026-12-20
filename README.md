@@ -41,7 +41,7 @@ The compiler is a single C11 executable. There is no LLVM dependency, no package
 On Linux x86_64, install with one command:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/EXELYN404/lyn-lang/v1.0.0/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/EXELYN404/lyn-lang/refs/tags/v1.0.0/install.sh | sh
 ```
 
 The script detects whether it is running from a checkout, an extracted release tarball, or a pipe. With no local files it downloads the latest release, installs `lyn` plus `runtime/`, `std/`, and `SPEC.md`, then runs `lyn doctor`. On macOS and non-x86_64 hosts it builds from source with the system C compiler.
@@ -58,8 +58,8 @@ lyn doctor
 Pin a release or choose a prefix:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/EXELYN404/lyn-lang/v1.0.0/install.sh | LYN_VERSION=v1.0.0 sh
-curl -fsSL https://raw.githubusercontent.com/EXELYN404/lyn-lang/v1.0.0/install.sh | LYN_PREFIX="$HOME/.local" sh
+curl -fsSL https://raw.githubusercontent.com/EXELYN404/lyn-lang/refs/tags/v1.0.0/install.sh | LYN_VERSION=v1.0.0 sh
+curl -fsSL https://raw.githubusercontent.com/EXELYN404/lyn-lang/refs/tags/v1.0.0/install.sh | LYN_PREFIX="$HOME/.local" sh
 ```
 
 `install.sh` installs the compiler to `/usr/local/bin/lyn` when run as root, or `~/.local/bin/lyn` otherwise. It places `runtime/`, `std/`, and `SPEC.md` under the matching `share/lyn` prefix. The only host dependency for compiling Lyn programs is a C11 compiler: `cc`, `gcc`, or `clang`.
