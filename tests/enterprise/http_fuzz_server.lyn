@@ -1,0 +1,36 @@
+import std.io
+import std.json
+import std.http
+
+fn h_json(req: Request) -> Response {
+    let parsed = json.decode(req.body)
+    match parsed {
+        ok(v) => return http.json(200, json.encode(v)),
+        err(e) => {
+            let o = json.object()
+            json.set_str(o, "error", "bad_json")
+            return http.json(400, json.encode(o))
+        }
+    }
+}
+
+fn h_echo(req: Request) -> Response {
+    return http.text(200, req.body)
+}
+
+fn h_health(req: Request) -> Response {
+    return http.text(200, "ok")
+}
+
+fn main() -> int {
+    let port = io.env("LYN_FUZZ_PORT").unwrap_or("18080").to_int()
+    let srv = http.server()
+    srv.rate_limit("/api/playground", 30, 60)
+    srv.get("/health", h_health)
+    srv.post("/json", h_json)
+    srv.post("/echo", h_echo)
+    srv.post("/api/playground", h_echo)
+    io.println("READY")
+    let rc = http.serve(srv, port)?
+    return 0
+}

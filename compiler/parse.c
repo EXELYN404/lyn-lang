@@ -11,6 +11,9 @@ typedef struct {
     Token cur;
     int allow_struct_lit;
     int errors;
+    int depth;
+    int type_depth;
+    int block_depth;
 } P;
 
 static void next(P *p);
@@ -18,6 +21,14 @@ static Expr *parse_expr(P *p);
 static Stmt *parse_stmt(P *p);
 static Stmt *parse_block(P *p);
 static Type *parse_type(P *p);
+
+static void *grow_arena(P *p, void *old, size_t elem, int used, int *cap) {
+    int next_cap = *cap ? *cap * 2 : 8;
+    void *out = arena_alloc(p->a, elem * (size_t)next_cap);
+    if (old && used) memcpy(out, old, elem * (size_t)used);
+    *cap = next_cap;
+    return out;
+}
 
 /* --------------------------------------------------------------- utils --- */
 static void err(P *p, const char *code, const char *kind, const char *msg,
@@ -109,6 +120,9 @@ static Expr *parse_subexpr(P *p, const char *text, size_t n, int line, int col) 
     sub.d = p->d;
     sub.p = p->p;
     sub.allow_struct_lit = 1;
+    sub.depth = p->depth;
+    sub.type_depth = p->type_depth;
+    sub.block_depth = p->block_depth;
     lexer_init(&sub.lx, p->a, p->d, p->lx.path, text, n, line, col);
     next(&sub);
     Expr *e = parse_expr(&sub);
@@ -195,8 +209,15 @@ static Expr *make_interp(P *p, Token tok) {
 
 /* ---------------------------------------------------------------- types -- */
 static Type *parse_type(P *p) {
+    if (p->type_depth++ > 256) {
+        err(p, "E1118", "nesting_too_deep", "type nesting exceeds 256 levels",
+            "simplify the type expression");
+        p->type_depth--;
+        return mk_type(p, TY_ERR, "?", NULL, NULL);
+    }
     if (p->cur.k != TK_IDENT) {
         err(p, "E1103", "syntax_error", "expected a type name", NULL);
+        p->type_depth--;
         return mk_type(p, TY_ERR, "?", NULL, NULL);
     }
     const char *name = p->cur.s;
@@ -244,6 +265,7 @@ static Type *parse_type(P *p) {
     }
     (void)line;
     (void)col;
+    p->type_depth--;
     return t;
 }
 
@@ -316,10 +338,12 @@ static Expr *parse_primary(P *p) {
             /* lambda |a: T, b: T| expr */
             Expr *e = new_expr(p, EX_LAMBDA, line, col);
             next(p);
-            Param *ps = (Param *)arena_alloc(p->a, sizeof(Param) * 16);
-            int n = 0;
+            Param *ps = NULL;
+            int n = 0, cap = 0;
             while (p->cur.k != TK_PIPE && p->cur.k != TK_EOF) {
                 if (p->cur.k != TK_IDENT) break;
+                if (n == cap)
+                    ps = (Param *)grow_arena(p, ps, sizeof(Param), n, &cap);
                 Param *pr = &ps[n++];
                 pr->name = p->cur.s;
                 pr->line = p->cur.line;
@@ -367,11 +391,17 @@ static Expr *parse_primary(P *p) {
                 Expr *e = new_expr(p, EX_STRUCTLIT, line, col);
                 e->name = name;
                 next(p);
-                const char **names = (const char **)arena_alloc(p->a, sizeof(char *) * 32);
-                Expr **vals = (Expr **)arena_alloc(p->a, sizeof(Expr *) * 32);
-                int n = 0;
+                const char **names = NULL;
+                Expr **vals = NULL;
+                int n = 0, cap = 0;
                 while (p->cur.k != TK_RBRACE && p->cur.k != TK_EOF) {
                     if (p->cur.k != TK_IDENT) break;
+                    if (n == cap) {
+                        names = (const char **)grow_arena(
+                            p, names, sizeof(char *), n, &cap);
+                        vals = (Expr **)grow_arena(
+                            p, vals, sizeof(Expr *), n, &cap);
+                    }
                     names[n] = p->cur.s;
                     next(p);
                     expect(p, TK_COLON, "`:`");
@@ -414,9 +444,18 @@ static int is_module_name(const char *n) {
            !strcmp(n, "HttpResponse") || !strcmp(n, "std");
 }
 
+static void chain_guard(P *p, int *n, int line, int col) {
+    if (++*n == 4097)
+        err(p, "E1118", "nesting_too_deep",
+            "expression chain exceeds 4096 operations",
+            "split the expression into smaller statements");
+}
+
 static Expr *parse_postfix(P *p) {
     Expr *e = parse_primary(p);
+    int chain = 0;
     for (;;) {
+        chain_guard(p, &chain, p->cur.line, p->cur.col);
         if (p->cur.k == TK_DOT) {
             next(p);
             if (p->cur.k != TK_IDENT) {
@@ -535,10 +574,19 @@ static Expr *parse_unary(P *p) {
     if (p->cur.k == TK_MINUS || p->cur.k == TK_NOT) {
         int line = p->cur.line, col = p->cur.col;
         const char *op = p->cur.k == TK_MINUS ? "-" : "!";
+        if (p->depth++ > 256) {
+            err(p, "E1118", "nesting_too_deep",
+                "unary expression nesting exceeds 256 levels",
+                "split the expression into smaller statements");
+            p->depth--;
+            next(p);
+            return new_expr(p, EX_ERROR, line, col);
+        }
         next(p);
         Expr *e = new_expr(p, EX_UNARY, line, col);
         e->op = op;
         e->lhs = parse_unary(p);
+        p->depth--;
         return e;
     }
     return parse_postfix(p);
@@ -546,7 +594,9 @@ static Expr *parse_unary(P *p) {
 
 static Expr *parse_factor(P *p) {
     Expr *e = parse_unary(p);
+    int chain = 0;
     while (p->cur.k == TK_STAR || p->cur.k == TK_SLASH || p->cur.k == TK_PERCENT) {
+        chain_guard(p, &chain, p->cur.line, p->cur.col);
         int line = p->cur.line, col = p->cur.col;
         const char *op = p->cur.k == TK_STAR ? "*" : p->cur.k == TK_SLASH ? "/" : "%";
         next(p);
@@ -561,7 +611,9 @@ static Expr *parse_factor(P *p) {
 
 static Expr *parse_term(P *p) {
     Expr *e = parse_factor(p);
+    int chain = 0;
     while (p->cur.k == TK_PLUS || p->cur.k == TK_MINUS) {
+        chain_guard(p, &chain, p->cur.line, p->cur.col);
         int line = p->cur.line, col = p->cur.col;
         const char *op = p->cur.k == TK_PLUS ? "+" : "-";
         next(p);
@@ -590,8 +642,10 @@ static Expr *parse_range(P *p) {
 
 static Expr *parse_compare(P *p) {
     Expr *e = parse_range(p);
+    int chain = 0;
     while (p->cur.k == TK_LT || p->cur.k == TK_LE || p->cur.k == TK_GT ||
            p->cur.k == TK_GE) {
+        chain_guard(p, &chain, p->cur.line, p->cur.col);
         int line = p->cur.line, col = p->cur.col;
         const char *op = p->cur.k == TK_LT ? "<" : p->cur.k == TK_LE ? "<="
                           : p->cur.k == TK_GT ? ">" : ">=";
@@ -607,7 +661,9 @@ static Expr *parse_compare(P *p) {
 
 static Expr *parse_equality(P *p) {
     Expr *e = parse_compare(p);
+    int chain = 0;
     while (p->cur.k == TK_EQ || p->cur.k == TK_NE) {
+        chain_guard(p, &chain, p->cur.line, p->cur.col);
         int line = p->cur.line, col = p->cur.col;
         const char *op = p->cur.k == TK_EQ ? "==" : "!=";
         next(p);
@@ -622,7 +678,9 @@ static Expr *parse_equality(P *p) {
 
 static Expr *parse_logic(P *p) {
     Expr *e = parse_equality(p);
+    int chain = 0;
     while (p->cur.k == TK_AND || p->cur.k == TK_OR) {
+        chain_guard(p, &chain, p->cur.line, p->cur.col);
         int line = p->cur.line, col = p->cur.col;
         const char *op = p->cur.k == TK_AND ? "&&" : "||";
         next(p);
@@ -637,7 +695,9 @@ static Expr *parse_logic(P *p) {
 
 static Expr *parse_pipeline(P *p) {
     Expr *e = parse_logic(p);
+    int chain = 0;
     while (p->cur.k == TK_PIPEGT) {
+        chain_guard(p, &chain, p->cur.line, p->cur.col);
         int line = p->cur.line, col = p->cur.col;
         next(p);
         Expr *rhs = parse_logic(p);
@@ -649,13 +709,26 @@ static Expr *parse_pipeline(P *p) {
     return e;
 }
 
-static Expr *parse_expr(P *p) { return parse_pipeline(p); }
+static Expr *parse_expr(P *p) {
+    if (p->depth++ > 256) {
+        err(p, "E1118", "nesting_too_deep", "expression nesting exceeds 256 levels",
+            "split the expression into smaller statements");
+        p->depth--;
+        if (p->cur.k != TK_EOF) next(p);
+        return new_expr(p, EX_ERROR, p->cur.line, p->cur.col);
+    }
+    Expr *e = parse_pipeline(p);
+    p->depth--;
+    return e;
+}
 
 /* ------------------------------------------------------------ patterns --- */
 static Pat *parse_patterns(P *p, int *count) {
-    Pat *pats = (Pat *)arena_alloc(p->a, sizeof(Pat) * 8);
-    int n = 0;
+    Pat *pats = NULL;
+    int n = 0, cap = 0;
     for (;;) {
+        if (n == cap)
+            pats = (Pat *)grow_arena(p, pats, sizeof(Pat), n, &cap);
         Pat *pat = &pats[n];
         memset(pat, 0, sizeof *pat);
         if (p->cur.k == TK_IDENT && strcmp(p->cur.s, "_") == 0) {
@@ -727,9 +800,34 @@ static Pat *parse_patterns(P *p, int *count) {
 }
 
 /* ----------------------------------------------------------- statements -- */
+static void skip_balanced(P *p, TokKind open, TokKind close) {
+    int depth = 0;
+    while (p->cur.k != TK_EOF) {
+        if (p->cur.k == open) depth++;
+        else if (p->cur.k == close) {
+            depth--;
+            if (depth <= 0) {
+                next(p);
+                return;
+            }
+        }
+        next(p);
+    }
+}
+
 static Stmt *parse_block(P *p) {
     Stmt *s = new_stmt(p, ST_BLOCK, p->cur.line, p->cur.col);
-    if (!expect(p, TK_LBRACE, "`{`")) return s;
+    if (p->block_depth++ > 256) {
+        err(p, "E1118", "nesting_too_deep", "block nesting exceeds 256 levels",
+            "split the block into smaller functions");
+        p->block_depth--;
+        skip_balanced(p, TK_LBRACE, TK_RBRACE);
+        return s;
+    }
+    if (!expect(p, TK_LBRACE, "`{`")) {
+        p->block_depth--;
+        return s;
+    }
     Stmt **items = NULL;
     int n = 0, cap = 0;
     while (p->cur.k != TK_RBRACE && p->cur.k != TK_EOF) {
@@ -747,6 +845,7 @@ static Stmt *parse_block(P *p) {
     expect(p, TK_RBRACE, "`}`");
     s->stmts = items;
     s->nstmts = n;
+    p->block_depth--;
     return s;
 }
 
@@ -823,9 +922,11 @@ static Stmt *parse_stmt(P *p) {
             s->subject = parse_expr(p);
             p->allow_struct_lit = saved;
             expect(p, TK_LBRACE, "`{`");
-            Arm *arms = (Arm *)arena_alloc(p->a, sizeof(Arm) * 32);
-            int n = 0;
+            Arm *arms = NULL;
+            int n = 0, cap = 0;
             while (p->cur.k != TK_RBRACE && p->cur.k != TK_EOF) {
+                if (n == cap)
+                    arms = (Arm *)grow_arena(p, arms, sizeof(Arm), n, &cap);
                 Arm *arm = &arms[n++];
                 arm->line = p->cur.line;
                 arm->pats = parse_patterns(p, &arm->npats);
@@ -867,7 +968,7 @@ static Stmt *parse_stmt(P *p) {
         case TK_LBRACE:
             return parse_block(p);
         case TK_SEMI:
-            next(p);
+            while (p->cur.k == TK_SEMI) next(p);
             return parse_stmt(p);
         default: {
             Expr *e = parse_expr(p);
@@ -928,11 +1029,13 @@ static void parse_struct(P *p) {
     s->line = line;
     next(p);
     expect(p, TK_LBRACE, "`{`");
-    FieldDecl *fields = (FieldDecl *)arena_alloc(p->a, sizeof(FieldDecl) * 64);
-    Expr **invs = (Expr **)arena_alloc(p->a, sizeof(Expr *) * 16);
-    int nf = 0, ni = 0;
+    FieldDecl *fields = NULL;
+    Expr **invs = NULL;
+    int nf = 0, fcap = 0, ni = 0, icap = 0;
     while (p->cur.k != TK_RBRACE && p->cur.k != TK_EOF) {
         if (p->cur.k == TK_INVARIANT) {
+            if (ni == icap)
+                invs = (Expr **)grow_arena(p, invs, sizeof(Expr *), ni, &icap);
             next(p);
             invs[ni++] = parse_expr(p);
             continue;
@@ -942,6 +1045,8 @@ static void parse_struct(P *p) {
             next(p);
             continue;
         }
+        if (nf == fcap)
+            fields = (FieldDecl *)grow_arena(p, fields, sizeof(FieldDecl), nf, &fcap);
         FieldDecl *f = &fields[nf];
         f->name = p->cur.s;
         f->line = p->cur.line;
@@ -994,13 +1099,15 @@ static void parse_fn(P *p) {
     f->col = col;
     next(p);
     expect(p, TK_LPAREN, "`(`");
-    Param *params = (Param *)arena_alloc(p->a, sizeof(Param) * 32);
-    int n = 0;
+    Param *params = NULL;
+    int n = 0, pcap = 0;
     while (p->cur.k != TK_RPAREN && p->cur.k != TK_EOF) {
         if (p->cur.k != TK_IDENT) {
             err(p, "E1115", "syntax_error", "expected a parameter name", NULL);
             break;
         }
+        if (n == pcap)
+            params = (Param *)grow_arena(p, params, sizeof(Param), n, &pcap);
         params[n].name = p->cur.s;
         params[n].line = p->cur.line;
         next(p);
@@ -1015,16 +1122,20 @@ static void parse_fn(P *p) {
     if (accept(p, TK_ARROW)) f->ret = parse_type(p);
     else f->ret = mk_type(p, TY_VOID, "void", NULL, NULL);
 
-    Expr **reqs = (Expr **)arena_alloc(p->a, sizeof(Expr *) * 16);
-    Expr **ens = (Expr **)arena_alloc(p->a, sizeof(Expr *) * 16);
-    int nreq = 0, nens = 0;
+    Expr **reqs = NULL;
+    Expr **ens = NULL;
+    int nreq = 0, rcap = 0, nens = 0, ecap = 0;
     for (;;) {
         if (p->cur.k == TK_REQUIRES) {
+            if (nreq == rcap)
+                reqs = (Expr **)grow_arena(p, reqs, sizeof(Expr *), nreq, &rcap);
             next(p);
             reqs[nreq++] = parse_expr(p);
             continue;
         }
         if (p->cur.k == TK_ENSURES) {
+            if (nens == ecap)
+                ens = (Expr **)grow_arena(p, ens, sizeof(Expr *), nens, &ecap);
             next(p);
             ens[nens++] = parse_expr(p);
             continue;

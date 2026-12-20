@@ -66,7 +66,7 @@ LynJson *lyn_ai_result(LynStr *name, bool ok, LynStr *out) {
 
 LynRes *lyn_ai_validate_args(LynJson *args, LynList *required) {
     if (!args || args->kind != 6)
-        return lyn_res_err(lyn_str_new("arguments must be a JSON object"));
+        return lyn_res_err_owned(lyn_str_new("arguments must be a JSON object"));
     size_t cap = 128, n = 0;
     char *missing = (char *)malloc(cap);
     missing[0] = 0;
@@ -93,7 +93,7 @@ LynRes *lyn_ai_validate_args(LynJson *args, LynList *required) {
     } else {
         char *msg = (char *)malloc(n + 64);
         snprintf(msg, n + 64, "missing required argument(s): %s", missing);
-        r = lyn_res_err(lyn_str_new(msg));
+        r = lyn_res_err_owned(lyn_str_new(msg));
         free(msg);
     }
     free(missing);
@@ -101,7 +101,7 @@ LynRes *lyn_ai_validate_args(LynJson *args, LynList *required) {
 }
 
 LynRes *lyn_ai_extract_json(LynStr *text) {
-    if (!text) return lyn_res_err(lyn_str_new("empty input"));
+    if (!text) return lyn_res_err_owned(lyn_str_new("empty input"));
     int64_t start = -1;
     for (int64_t i = 0; i < text->len; i++) {
         if (text->data[i] == '{' || text->data[i] == '[') {
@@ -109,7 +109,7 @@ LynRes *lyn_ai_extract_json(LynStr *text) {
             break;
         }
     }
-    if (start < 0) return lyn_res_err(lyn_str_new("no JSON found in text"));
+    if (start < 0) return lyn_res_err_owned(lyn_str_new("no JSON found in text"));
     int depth = 0;
     int in_str = 0, esc = 0;
     int64_t end = -1;
@@ -133,7 +133,7 @@ LynRes *lyn_ai_extract_json(LynStr *text) {
             }
         }
     }
-    if (end < 0) return lyn_res_err(lyn_str_new("unbalanced JSON in text"));
+    if (end < 0) return lyn_res_err_owned(lyn_str_new("unbalanced JSON in text"));
     LynStr *slice = lyn_str_newn(text->data + start, (size_t)(end - start + 1));
     LynRes *r = lyn_json_decode(slice);
     lyn_release_(slice);

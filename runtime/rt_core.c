@@ -158,6 +158,21 @@ LynStr *lyn_str_newn(const char *s, size_t n) {
 }
 
 LynStr *lyn_str_new(const char *s) { return lyn_str_newn(s, strlen(s)); }
+LynStr *lyn_str_new_parts(const char *const *parts, int n) {
+    size_t total = 0;
+    for (int i = 0; i < n; i++) total += strlen(parts[i]);
+    LynStr *r = (LynStr *)lyn_obj_new(sizeof(LynStr) + total + 1, str_drop);
+    r->len = (int64_t)total;
+    size_t off = 0;
+    for (int i = 0; i < n; i++) {
+        size_t len = strlen(parts[i]);
+        memcpy(r->data + off, parts[i], len);
+        off += len;
+    }
+    r->data[total] = 0;
+    r->hash = str_hash(r->data, total);
+    return r;
+}
 LynStr *lyn_str_empty(void) { return lyn_str_newn("", 0); }
 
 LynStr *lyn_str_from_int(int64_t v) {
@@ -655,6 +670,12 @@ LynRes *lyn_res_err(LynStr *msg) {
     r->err = LYN_RETAIN(msg ? msg : lyn_str_empty());
     return r;
 }
+LynRes *lyn_res_err_owned(LynStr *msg) {
+    LynRes *r = (LynRes *)lyn_obj_new(sizeof(LynRes), res_drop);
+    r->is_ok = 0;
+    r->err = msg ? msg : lyn_str_empty();
+    return r;
+}
 
 bool lyn_res_is_ok(LynRes *r) { return r && r->is_ok; }
 bool lyn_res_is_err(LynRes *r) { return !r || !r->is_ok; }
@@ -812,7 +833,7 @@ static bool val_truthy(LynValue v) {
 LynList *lyn_filter(LynList *l, LynFn f) {
     LynList *out = lyn_list_new(l ? l->tag : LYN_TAG_VOID);
     if (!l) return out;
-    LynFn1 fn = (LynFn1)f.f;
+    LynFn1 fn = f.f.fn1;
     for (int64_t i = 0; i < l->len; i++) {
         LynValue v = l->items[i];
         lyn_retain_(v.tag == LYN_TAG_PTR ? v.as.p : NULL);
@@ -825,7 +846,7 @@ LynList *lyn_filter(LynList *l, LynFn f) {
 LynList *lyn_map(LynList *l, LynFn f) {
     LynList *out = lyn_list_new(LYN_TAG_VOID);
     if (!l) return out;
-    LynFn1 fn = (LynFn1)f.f;
+    LynFn1 fn = f.f.fn1;
     for (int64_t i = 0; i < l->len; i++) {
         LynValue r = fn(f.env, l->items[i]);
         if (i == 0) out->tag = r.tag;
@@ -843,7 +864,7 @@ LynValue lyn_reduce(LynList *l, LynValue init, LynFn f) {
     LynValue acc = init;
     if (init.tag == LYN_TAG_PTR) lyn_retain_(init.as.p);
     if (!l) return acc;
-    LynFn2 fn = (LynFn2)f.f;
+    LynFn2 fn = f.f.fn2;
     for (int64_t i = 0; i < l->len; i++) {
         LynValue r = fn(f.env, acc, l->items[i]);
         if (r.tag == LYN_TAG_PTR) lyn_retain_(r.as.p);
@@ -855,7 +876,7 @@ LynValue lyn_reduce(LynList *l, LynValue init, LynFn f) {
 
 void lyn_for_each(LynList *l, LynFn f) {
     if (!l) return;
-    LynFn1 fn = (LynFn1)f.f;
+    LynFn1 fn = f.f.fn1;
     for (int64_t i = 0; i < l->len; i++) {
         LynValue v = l->items[i];
         LynValue r = fn(f.env, v);
@@ -865,7 +886,7 @@ void lyn_for_each(LynList *l, LynFn f) {
 
 bool lyn_any(LynList *l, LynFn f) {
     if (!l) return false;
-    LynFn1 fn = (LynFn1)f.f;
+    LynFn1 fn = f.f.fn1;
     for (int64_t i = 0; i < l->len; i++)
         if (val_truthy(fn(f.env, l->items[i]))) return true;
     return false;
@@ -873,7 +894,7 @@ bool lyn_any(LynList *l, LynFn f) {
 
 bool lyn_all(LynList *l, LynFn f) {
     if (!l) return true;
-    LynFn1 fn = (LynFn1)f.f;
+    LynFn1 fn = f.f.fn1;
     for (int64_t i = 0; i < l->len; i++)
         if (!val_truthy(fn(f.env, l->items[i]))) return false;
     return true;
@@ -900,7 +921,7 @@ double lyn_sum_float(LynList *l) {
 LynList *lyn_sort_by(LynList *l, LynFn f) {
     LynList *out = lyn_list_clone(l);
     if (!out || out->len < 2) return out;
-    LynFn1 fn = (LynFn1)f.f;
+    LynFn1 fn = f.f.fn1;
     for (int64_t i = 1; i < out->len; i++) {
         LynValue key = out->items[i];
         lyn_retain_(key.tag == LYN_TAG_PTR ? key.as.p : NULL);

@@ -72,7 +72,7 @@ static char *glue_read_all(const char *path, size_t *len) {
 LynRes *lyn_fs_read_text(LynStr *path) {
     size_t len = 0;
     char *data = glue_read_all(path ? path->data : "", &len);
-    if (!data) return lyn_res_err(lyn_str_new("cannot read file"));
+    if (!data) return lyn_res_err_owned(lyn_str_new("cannot read file"));
     LynStr *s = lyn_str_newn(data, len);
     free(data);
     return res_str_ok(s);
@@ -80,17 +80,17 @@ LynRes *lyn_fs_read_text(LynStr *path) {
 
 LynRes *lyn_fs_write_text(LynStr *path, LynStr *content) {
     FILE *f = fopen(path ? path->data : "", "wb");
-    if (!f) return lyn_res_err(lyn_str_new("cannot open file for writing"));
+    if (!f) return lyn_res_err_owned(lyn_str_new("cannot open file for writing"));
     size_t n = content ? (size_t)content->len : 0;
     size_t w = n ? fwrite(content->data, 1, n, f) : 0;
     fclose(f);
-    if (w != n) return lyn_res_err(lyn_str_new("short write"));
+    if (w != n) return lyn_res_err_owned(lyn_str_new("short write"));
     return res_bool(true);
 }
 
 LynRes *lyn_fs_append_text(LynStr *path, LynStr *content) {
     FILE *f = fopen(path ? path->data : "", "ab");
-    if (!f) return lyn_res_err(lyn_str_new("cannot open file for appending"));
+    if (!f) return lyn_res_err_owned(lyn_str_new("cannot open file for appending"));
     size_t n = content ? (size_t)content->len : 0;
     if (n) fwrite(content->data, 1, n, f);
     fclose(f);
@@ -104,20 +104,20 @@ bool lyn_fs_exists(LynStr *path) {
 
 LynRes *lyn_fs_remove(LynStr *path) {
     if (!path) return res_bool(false);
-    if (remove(path->data) != 0) return lyn_res_err(lyn_str_new("cannot remove"));
+    if (remove(path->data) != 0) return lyn_res_err_owned(lyn_str_new("cannot remove"));
     return res_bool(true);
 }
 
 LynRes *lyn_fs_mkdir(LynStr *path) {
     if (!path) return res_bool(false);
     if (mkdir(path->data, 0755) != 0 && errno != EEXIST)
-        return lyn_res_err(lyn_str_new("cannot create directory"));
+        return lyn_res_err_owned(lyn_str_new("cannot create directory"));
     return res_bool(true);
 }
 
 LynRes *lyn_fs_list_dir(LynStr *path) {
     DIR *d = opendir(path ? path->data : ".");
-    if (!d) return lyn_res_err(lyn_str_new("cannot open directory"));
+    if (!d) return lyn_res_err_owned(lyn_str_new("cannot open directory"));
     LynList *l = lyn_list_new(LYN_TAG_PTR);
     struct dirent *ent;
     while ((ent = readdir(d)) != NULL) {
@@ -193,9 +193,9 @@ LynList *lyn_str_chars_list(LynStr *s) {
 
 /* ------------------------------------------------------------- db glue --- */
 LynRes *lyn_db_open_res(LynStr *path) {
-    if (!path) return lyn_res_err(lyn_str_new("no database path"));
+    if (!path) return lyn_res_err_owned(lyn_str_new("no database path"));
     LynDb *db = lyn_db_open(path->data);
-    if (!db) return lyn_res_err(lyn_str_new("cannot open database"));
+    if (!db) return lyn_res_err_owned(lyn_str_new("cannot open database"));
     LynRes *r = lyn_res_ok(lyn_val_ptr(db));
     lyn_release_(db);
     return r;
@@ -487,7 +487,7 @@ LynRes *lyn_http_serve_res(LynHttpServer *s, int64_t port) {
         char buf[128];
         snprintf(buf, sizeof buf, "cannot bind to port %lld (errno %lld)",
                  (long long)port, (long long)rc);
-        return lyn_res_err(lyn_str_new(buf));
+        return lyn_res_err_owned(lyn_str_new(buf));
     }
     return lyn_res_ok(lyn_val_bool(true));
 }
@@ -497,7 +497,7 @@ LynRes *lyn_http_listen_res(LynHttpServer *s) {
     if (rc != 0) {
         char buf[128];
         snprintf(buf, sizeof buf, "listen failed (errno %lld)", (long long)rc);
-        return lyn_res_err(lyn_str_new(buf));
+        return lyn_res_err_owned(lyn_str_new(buf));
     }
     return lyn_res_ok(lyn_val_bool(true));
 }

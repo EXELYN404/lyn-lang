@@ -1,0 +1,20 @@
+{
+  "compiler": "cc (Debian 14.2.0-19) 14.2.0",
+  "runtime_objects": 7,
+  "generated_objects": 2,
+  "samples": [
+    {
+      "source": "examples/exelyn_agent_cloud/src/main.lyn",
+      "generated_c_bytes": 203513,
+      "object_bytes": 170104
+    },
+    {
+      "source": "tests/lang/42_closure_copy.lyn",
+      "generated_c_bytes": 2444,
+      "object_bytes": 2736
+    }
+  ],
+  "asan": true,
+  "pass": true,
+  "failures": 0
+}

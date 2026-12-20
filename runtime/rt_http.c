@@ -355,7 +355,10 @@ LynOpt *lyn_req_query(LynHttpRequest *r, LynStr *name) {
             const char *v = eq ? eq + 1 : "";
             size_t vlen = eq ? len - klen - 1 : 0;
             url_decode(v, vlen, buf, sizeof buf);
-            return lyn_opt_some(lyn_val_ptr(lyn_str_new(buf)));
+            LynStr *s = lyn_str_new(buf);
+            LynOpt *o = lyn_opt_some(lyn_val_ptr(s));
+            lyn_release_(s);
+            return o;
         }
         if (!amp) break;
         p = amp + 1;
@@ -366,8 +369,12 @@ LynOpt *lyn_req_query(LynHttpRequest *r, LynStr *name) {
 LynOpt *lyn_req_param(LynHttpRequest *r, LynStr *name) {
     if (!r || !name) return lyn_opt_none();
     for (int i = 0; i < r->np; i++)
-        if (strcmp(r->pnames[i], name->data) == 0)
-            return lyn_opt_some(lyn_val_ptr(lyn_str_new(r->pvalues[i])));
+        if (strcmp(r->pnames[i], name->data) == 0) {
+            LynStr *s = lyn_str_new(r->pvalues[i]);
+            LynOpt *o = lyn_opt_some(lyn_val_ptr(s));
+            lyn_release_(s);
+            return o;
+        }
     return lyn_opt_none();
 }
 
@@ -446,50 +453,53 @@ static LynHttpResponse *serve_static(LynHttpServer *s, LynHttpRequest *req) {
 }
 
 /* --------------------------------------------------------- connection ---- */
-static int read_request(int fd, LynHttpRequest *req) {
-    char *buf = (char *)malloc(65536);
-    size_t cap = 65536, len = 0;
-    ssize_t n;
+static char *find_bytes(char *buf, size_t len, const char *needle, size_t nlen) {
+    if (nlen == 0 || len < nlen) return NULL;
+    for (size_t i = 0; i + nlen <= len; i++)
+        if (memcmp(buf + i, needle, nlen) == 0) return buf + i;
+    return NULL;
+}
+
+static int read_request(int fd, LynHttpRequest *req, char **bufp, size_t *lenp,
+                        size_t *capp) {
+    if (!*bufp) {
+        *capp = 65536;
+        *bufp = (char *)malloc(*capp);
+        if (!*bufp) return 400;
+        *lenp = 0;
+        (*bufp)[0] = 0;
+    }
+    char *buf = *bufp;
+    size_t cap = *capp, len = *lenp;
+    char *hdr_end = NULL;
     /* headers */
     for (;;) {
-        n = recv(fd, buf + len, cap - len - 1, 0);
-        if (n <= 0) {
-            free(buf);
-            return 0;
-        }
+        hdr_end = find_bytes(buf, len, "\r\n\r\n", 4);
+        if (hdr_end) break;
+        if (len > 32768) return 413;
+        if (len + 1 >= cap) return 413;
+        ssize_t n = recv(fd, buf + len, cap - len - 1, 0);
+        if (n == 0) return len > 0 ? 400 : 0;
+        if (n < 0) return len > 0 ? 400 : 0;
         len += (size_t)n;
         buf[len] = 0;
-        if (strstr(buf, "\r\n\r\n")) break;
-        if (len > 32768) {
-            free(buf);
-            return 0;
-        }
-        if (len + 1 >= cap) break;
-    }
-    char *hdr_end = strstr(buf, "\r\n\r\n");
-    if (!hdr_end) {
-        free(buf);
-        return 0;
     }
     size_t hdr_len = (size_t)(hdr_end - buf) + 4;
+    if (hdr_len > 32768) return 413;
 
     /* request line */
-    char *line_end = strstr(buf, "\r\n");
-    if (!line_end) {
-        free(buf);
-        return 0;
-    }
+    char *line_end = find_bytes(buf, hdr_len, "\r\n", 2);
+    if (!line_end) return 400;
     *line_end = 0;
     char *sp1 = strchr(buf, ' ');
-    if (!sp1) {
-        free(buf);
-        return 0;
-    }
+    if (!sp1 || sp1 == buf) return 400;
     *sp1 = 0;
     req->method = strdup(buf);
     char *target = sp1 + 1;
     char *sp2 = strchr(target, ' ');
-    if (sp2) *sp2 = 0;
+    if (!sp2 || sp2 == target) return 400;
+    *sp2 = 0;
+    if (strncmp(sp2 + 1, "HTTP/", 5) != 0) return 400;
     char *q = strchr(target, '?');
     if (q) {
         *q = 0;
@@ -499,41 +509,60 @@ static int read_request(int fd, LynHttpRequest *req) {
 
     /* headers */
     char *p = line_end + 2;
-    while (p < buf + hdr_len && req->nh < LYN_MAX_HEADERS) {
-        char *e = strstr(p, "\r\n");
+    int content_lengths = 0;
+    while (p < buf + hdr_len) {
+        char *e = find_bytes(p, (size_t)(buf + hdr_len - p), "\r\n", 2);
         if (!e || e == p) break;
+        if (req->nh >= LYN_MAX_HEADERS) return 413;
         *e = 0;
         char *colon = strchr(p, ':');
-        if (colon) {
-            *colon = 0;
-            char *v = colon + 1;
-            while (*v == ' ') v++;
-            req->hnames[req->nh] = strdup(p);
-            req->hvalues[req->nh] = strdup(v);
-            req->nh++;
-        }
+        if (!colon || colon == p) return 400;
+        *colon = 0;
+        char *v = colon + 1;
+        while (*v == ' ') v++;
+        if (strcasecmp(p, "Content-Length") == 0) content_lengths++;
+        if (strcasecmp(p, "Transfer-Encoding") == 0) return 400;
+        req->hnames[req->nh] = strdup(p);
+        req->hvalues[req->nh] = strdup(v);
+        req->nh++;
         p = e + 2;
     }
+    if (content_lengths > 1) return 400;
 
     /* body */
+    size_t body_len = 0;
     const char *cl = hdr_find(req, "Content-Length");
-    size_t body_len = cl ? (size_t)strtoull(cl, NULL, 10) : 0;
-    if (body_len > LYN_MAX_BODY) {
-        free(buf);
-        return 0;
+    if (cl) {
+        char *end = NULL;
+        unsigned long long parsed = strtoull(cl, &end, 10);
+        while (end && (*end == ' ' || *end == '\t')) end++;
+        if (!end || end == cl || *end != 0) return 400;
+        if (parsed > LYN_MAX_BODY) return 413;
+        body_len = (size_t)parsed;
     }
     size_t have = len > hdr_len ? len - hdr_len : 0;
     char *body = (char *)malloc(body_len + 1);
+    if (!body) return 400;
     if (have > body_len) have = body_len;
     if (have) memcpy(body, buf + hdr_len, have);
     while (have < body_len) {
-        n = recv(fd, body + have, body_len - have, 0);
-        if (n <= 0) break;
+        ssize_t n = recv(fd, body + have, body_len - have, 0);
+        if (n <= 0) {
+            free(body);
+            return 400;
+        }
         have += (size_t)n;
     }
     body[have] = 0;
     req->body = body;
-    free(buf);
+
+    size_t consumed = hdr_len + body_len;
+    size_t left = len > consumed ? len - consumed : 0;
+    if (left) memmove(buf, buf + consumed, left);
+    buf[left] = 0;
+    *lenp = left;
+    *capp = cap;
+    *bufp = buf;
     return 1;
 }
 
@@ -621,6 +650,18 @@ static LynHttpResponse *error_response(int status, const char *msg) {
     return r;
 }
 
+static void resp_free(LynHttpResponse *resp) {
+    if (!resp) return;
+    for (int i = 0; i < resp->nh; i++) {
+        free(resp->hnames[i]);
+        free(resp->hvalues[i]);
+    }
+    free(resp->ctype);
+    free(resp->body);
+    lyn_release_(resp->events);
+    free(resp);
+}
+
 static void handle_conn(LynHttpServer *s, int fd) {
     struct timeval tv = {5, 0};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
@@ -631,11 +672,24 @@ static void handle_conn(LynHttpServer *s, int fd) {
     socklen_t plen = sizeof peer;
     if (getpeername(fd, (struct sockaddr *)&peer, &plen) == 0)
         inet_ntop(AF_INET, &peer.sin_addr, client_ip, sizeof client_ip);
-    for (int round = 0; round < 200; round++) {
+    char *pending = NULL;
+    size_t pending_len = 0, pending_cap = 0;
+    for (int round = 0; round < 100000; round++) {
         LynHttpRequest req;
         memset(&req, 0, sizeof req);
-        if (!read_request(fd, &req)) {
+        int rr = read_request(fd, &req, &pending, &pending_len, &pending_cap);
+        if (rr == 0) {
             req_free(&req);
+            free(pending);
+            return;
+        }
+        if (rr != 1) {
+            LynHttpResponse *err = error_response(
+                rr, rr == 413 ? "payload_too_large" : "bad_request");
+            send_response(fd, err, 0);
+            resp_free(err);
+            req_free(&req);
+            free(pending);
             return;
         }
         int keep = 1;
@@ -662,18 +716,14 @@ static void handle_conn(LynHttpServer *s, int fd) {
         if (!resp) resp = error_response(500, "handler_returned_null");
         if (resp->sse) keep = 0;
         send_response(fd, resp, keep);
-
-        for (int i = 0; i < resp->nh; i++) {
-            free(resp->hnames[i]);
-            free(resp->hvalues[i]);
-        }
-        free(resp->ctype);
-        free(resp->body);
-        lyn_release_(resp->events);
-        free(resp);
+        resp_free(resp);
         req_free(&req);
-        if (!keep) return;
+        if (!keep) {
+            free(pending);
+            return;
+        }
     }
+    free(pending);
 }
 
 /* ---------------------------------------------------------- thread pool -- */

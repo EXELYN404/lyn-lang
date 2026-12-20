@@ -1,0 +1,15 @@
+{
+  "seconds": 20.0,
+  "threads": 8,
+  "requests": 147950,
+  "req_per_sec": 7397.5,
+  "p99_ms": 2.687,
+  "max_ms": 7.442,
+  "rss_start_kb": 2088,
+  "rss_end_kb": 2088,
+  "rss_max_kb": 2088,
+  "rss_growth_mb": 0.0,
+  "errors": 0,
+  "failures": 0,
+  "pass": true
+}

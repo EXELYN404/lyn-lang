@@ -116,6 +116,7 @@ typedef struct LynStr {
 
 LynStr *lyn_str_new(const char *s);
 LynStr *lyn_str_newn(const char *s, size_t n);
+LynStr *lyn_str_new_parts(const char *const *parts, int n);
 LynStr *lyn_str_empty(void);
 LynStr *lyn_str_from_int(int64_t v);
 LynStr *lyn_str_from_float(double v);
@@ -219,6 +220,7 @@ typedef struct LynRes {
 
 LynRes *lyn_res_ok(LynValue v);
 LynRes *lyn_res_err(LynStr *msg); /* retains msg */
+LynRes *lyn_res_err_owned(LynStr *msg); /* takes ownership */
 bool lyn_res_is_ok(LynRes *r);
 bool lyn_res_is_err(LynRes *r);
 LynValue lyn_res_get(LynRes *r); /* panics on err */
@@ -419,7 +421,10 @@ typedef LynValue (*LynFn1)(void *env, LynValue);
 typedef LynValue (*LynFn2)(void *env, LynValue, LynValue);
 
 typedef struct LynFn {
-    void *f;
+    union {
+        LynFn1 fn1;
+        LynFn2 fn2;
+    } f;
     int arity;
     void *env; /* owned closure environment, or NULL */
 } LynFn;

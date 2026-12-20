@@ -434,17 +434,17 @@ static LynJson *jp_value(JP *p, int depth) {
 LynRes *lyn_json_decode(LynStr *s) {
     JP p;
     memset(&p, 0, sizeof p);
-    if (!s) return lyn_res_err(lyn_str_new("empty json"));
+    if (!s) return lyn_res_err_owned(lyn_str_new("empty json"));
     p.s = s->data;
     p.n = (size_t)s->len;
     LynJson *j = jp_value(&p, 0);
-    if (!j) return lyn_res_err(lyn_str_new(p.err[0] ? p.err : "invalid json"));
+    if (!j) return lyn_res_err_owned(lyn_str_new(p.err[0] ? p.err : "invalid json"));
     jp_ws(&p);
     if (p.i != p.n) {
         lyn_release_(j);
         char msg[200];
         snprintf(msg, sizeof msg, "trailing characters at offset %zu", p.i);
-        return lyn_res_err(lyn_str_new(msg));
+        return lyn_res_err_owned(lyn_str_new(msg));
     }
     LynRes *r = lyn_res_ok(lyn_val_ptr(j));
     lyn_release_(j);

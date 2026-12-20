@@ -547,8 +547,9 @@ static void collect_range(Ck *c, Expr *e, Range *rs, int *nrs) {
 static void verify_contracts(Ck *c, FnDecl *fn) {
     FoldEnv env;
     memset(&env, 0, sizeof env);
-    env.names = (const char **)arena_alloc(c->a, sizeof(char *) * 64);
-    env.vals = (Fold *)arena_alloc(c->a, sizeof(Fold) * 64);
+    size_t env_cap = (size_t)fn->nparams + 1;
+    env.names = (const char **)arena_alloc(c->a, sizeof(char *) * env_cap);
+    env.vals = (Fold *)arena_alloc(c->a, sizeof(Fold) * env_cap);
     env.n = 0;
     for (int i = 0; i < fn->nparams; i++) {
         env.names[env.n] = fn->params[i].name;
@@ -621,8 +622,9 @@ static void check_call_contracts(Ck *c, Expr *call, FnDecl *callee) {
     if (!callee || callee->nreqs == 0) return;
     FoldEnv env;
     memset(&env, 0, sizeof env);
-    env.names = (const char **)arena_alloc(c->a, sizeof(char *) * 64);
-    env.vals = (Fold *)arena_alloc(c->a, sizeof(Fold) * 64);
+    size_t env_cap = (size_t)callee->nparams;
+    env.names = (const char **)arena_alloc(c->a, sizeof(char *) * env_cap);
+    env.vals = (Fold *)arena_alloc(c->a, sizeof(Fold) * env_cap);
     env.n = 0;
     int any_known = 0;
     for (int i = 0; i < callee->nparams && i < call->nargs; i++) {
@@ -1041,6 +1043,12 @@ static Type *chk_call(Ck *c, Expr *e) {
         e->is_builtin = call->is_builtin;
         e->owned = 1;
         return t;
+    }
+    if (e->nargs > 32) {
+        ck_err(c, e, "E3018", "too_many_arguments",
+               arena_printf(c->a, "a call may have at most 32 arguments, got %d",
+                            e->nargs),
+               "group related values into a struct", NULL);
     }
     if (!e->name) {
         ck_err(c, e, "E3015", "not_callable", "only named functions can be called",

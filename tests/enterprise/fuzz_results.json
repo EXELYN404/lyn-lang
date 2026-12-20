@@ -1,0 +1,12 @@
+{
+  "cases": 615,
+  "verify_ok": 30,
+  "verify_diagnostics": 585,
+  "build_ok": 21,
+  "build_rejected": 594,
+  "max_verify_ms": 10.265267977956682,
+  "max_build_ms": 59.89474698435515,
+  "bytes": 6032675,
+  "failures": 0,
+  "pass": true
+}

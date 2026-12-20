@@ -70,25 +70,73 @@ static void estmt(G *g, const char *fmt, ...) {
     buf_putc(g->cur, '\n');
 }
 
-static void cstr(Buf *b, const char *s) {
-    buf_putc(b, '"');
-    for (const unsigned char *p = (const unsigned char *)(s ? s : ""); *p; p++) {
-        if (*p == '"' || *p == '\\') {
+static void cstr_escaped(Buf *b, const char *s, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        unsigned char ch = (unsigned char)s[i];
+        if (ch == '"' || ch == '\\') {
             buf_putc(b, '\\');
-            buf_putc(b, (char)*p);
-        } else if (*p == '\n') {
+            buf_putc(b, (char)ch);
+        } else if (ch == '\n') {
             buf_puts(b, "\\n");
-        } else if (*p == '\t') {
+        } else if (ch == '\t') {
             buf_puts(b, "\\t");
-        } else if (*p == '\r') {
+        } else if (ch == '\r') {
             buf_puts(b, "\\r");
-        } else if (*p >= 0x20 && *p < 0x7f) {
-            buf_putc(b, (char)*p);
+        } else if (ch >= 0x20 && ch < 0x7f) {
+            buf_putc(b, (char)ch);
         } else {
-            buf_printf(b, "\\%03o", *p);
+            buf_printf(b, "\\%03o", ch);
         }
     }
+}
+
+static void cstr_raw(Buf *b, const char *s, size_t n) {
     buf_putc(b, '"');
+    cstr_escaped(b, s, n);
+    buf_putc(b, '"');
+}
+
+static void cstr(Buf *b, const char *s) {
+    size_t n = s ? strlen(s) : 0;
+    if (n <= 1000) {
+        cstr_raw(b, s ? s : "", n);
+        return;
+    }
+    buf_putc(b, '"');
+    for (size_t off = 0; off < n; off += 1000) {
+        if (off) buf_puts(b, "\" \"");
+        size_t chunk = n - off < 1000 ? n - off : 1000;
+        cstr_escaped(b, s + off, chunk);
+    }
+    buf_putc(b, '"');
+}
+
+static char *gen_str_parts_expr(G *g, const char *s) {
+    size_t n = s ? strlen(s) : 0;
+    if (n <= 1000) {
+        Buf b;
+        buf_init(&b);
+        buf_puts(&b, "lyn_str_new(");
+        cstr_raw(&b, s ? s : "", n);
+        buf_puts(&b, ")");
+        char *r = arena_strdup(g->a, b.data);
+        buf_free(&b);
+        return r;
+    }
+    Buf b;
+    buf_init(&b);
+    buf_puts(&b, "lyn_str_new_parts((const char *const[]){");
+    int parts = 0;
+    for (size_t off = 0; off < n; off += 1000) {
+        if (off) buf_puts(&b, ", ");
+        size_t chunk = n - off < 1000 ? n - off : 1000;
+        cstr_raw(&b, s + off, chunk);
+        parts++;
+    }
+    buf_printf(&b, "}, %d)", parts);
+    char *r = arena_strdup(g->a, b.data);
+    buf_free(&b);
+    return r;
 }
 
 static const char *ctype(G *g, Type *t) {
@@ -196,7 +244,7 @@ static const char *conv_for(G *g, Type *t) {
     g->nconv++;
     Buf *saved = g->cur;
     g->cur = &g->convs;
-    buf_printf(g->cur, "static LynJson *%s(LynValue v) {\n", name);
+    buf_printf(g->cur, "static LYN_UNUSED LynJson *%s(LynValue v) {\n", name);
     buf_printf(g->cur, "  %s x = %s;\n", ctype(g, t), unbox(g, t, "v"));
     buf_printf(g->cur, "  return %s;\n}\n\n", to_json_expr(g, t, "x"));
     g->cur = saved;
@@ -420,7 +468,8 @@ static char *gen_indirect_call(G *g, Expr *e) {
     buf_puts(&sig, ")");
     Buf call;
     buf_init(&call);
-    buf_printf(&call, "((%s)%s.f)(%s.env", sig.data, fv, fv);
+    buf_printf(&call, "((%s)%s.f.%s)(%s.env", sig.data, fv,
+               e->nargs == 2 ? "fn2" : "fn1", fv);
     for (int i = 0; i < e->nargs && i < 32; i++) {
         buf_puts(&call, ", ");
         buf_puts(&call, box_call(g, e->args[i]->ty, args[i]));
@@ -466,7 +515,7 @@ static char *gen_user_call(G *g, Expr *e) {
     Buf call;
     buf_init(&call);
     buf_printf(&call, "lyn_fn_%s(", e->callee->name);
-    for (int i = 0; i < e->nargs; i++) {
+    for (int i = 0; i < e->nargs && i < 32; i++) {
         if (i) buf_puts(&call, ", ");
         buf_puts(&call, args[i]);
     }
@@ -478,13 +527,13 @@ static char *gen_user_call(G *g, Expr *e) {
     if (rt && rt->kind != TY_VOID) {
         char *t = tmpname(g, "r");
         estmt(g, "%s %s = %s;", ctype(g, rt), t, result);
-        for (int i = 0; i < e->nargs; i++)
+        for (int i = 0; i < e->nargs && i < 32; i++)
             if (is_ref(e->args[i]->ty) && e->args[i]->owned)
                 estmt(g, "lyn_release_((void *)%s);", args[i]);
         return arena_strdup(g->a, t);
     }
     estmt(g, "%s;", result);
-    for (int i = 0; i < e->nargs; i++)
+    for (int i = 0; i < e->nargs && i < 32; i++)
         if (is_ref(e->args[i]->ty) && e->args[i]->owned)
             estmt(g, "lyn_release_((void *)%s);", args[i]);
     return "((void)0)";
@@ -502,8 +551,9 @@ static char *gen_lambda(G *g, Expr *e) {
             buf_printf(&g->lambdas, "  %s c_%s;\n", ctype(g, e->cap_tys[i]),
                        e->caps[i]);
         buf_printf(&g->lambdas, "} %s;\n", envname);
-        buf_printf(&g->lambdas, "static void %s__drop(void *p) {\n  %s *__e = (%s *)p;\n",
+        buf_printf(&g->lambdas, "static LYN_UNUSED void %s__drop(void *p) {\n  %s *__e = (%s *)p;\n",
                    envname, envname, envname);
+        buf_puts(&g->lambdas, "  (void)__e;\n");
         for (int i = 0; i < e->ncaps; i++)
             if (is_ref(e->cap_tys[i]))
                 buf_printf(&g->lambdas, "  lyn_release_((void *)__e->c_%s);\n",
@@ -536,7 +586,7 @@ static char *gen_lambda(G *g, Expr *e) {
     g->scope = NULL;
     g->indent = 1;
     gscope_push(g);
-    buf_printf(g->cur, "static LynValue %s(void *__env, ", name);
+    buf_printf(g->cur, "static LYN_UNUSED LynValue %s(void *__env, ", name);
     for (int i = 0; i < e->nlparams; i++) {
         if (i) buf_puts(g->cur, ", ");
         buf_printf(g->cur, "LynValue __p%d", i);
@@ -544,10 +594,12 @@ static char *gen_lambda(G *g, Expr *e) {
     buf_puts(g->cur, ") {\n");
     if (envname) {
         buf_printf(g->cur, "  %s *__e = (%s *)__env;\n", envname, envname);
-        for (int i = 0; i < e->ncaps; i++)
+        for (int i = 0; i < e->ncaps; i++) {
             buf_printf(g->cur, "  %s %s = __e->c_%s;\n",
                        ctype(g, e->cap_tys[i]), local_name(g, e->caps[i]),
                        e->caps[i]);
+            buf_printf(g->cur, "  (void)%s;\n", local_name(g, e->caps[i]));
+        }
     } else {
         buf_puts(g->cur, "  (void)__env;\n");
     }
@@ -557,6 +609,7 @@ static char *gen_lambda(G *g, Expr *e) {
         estmt(g, "%s %s = %s;", ctype(g, pt), cn,
               unbox(g, pt, arena_printf(g->a, "__p%d", i)));
         gscope_declare(g, cn, pt, 0);
+        estmt(g, "(void)%s;", cn);
     }
     char *ce = gen_owned(g, e->rhs);
     estmt(g, "return %s;", box_call(g, e->rhs->ty, ce));
@@ -568,8 +621,9 @@ static char *gen_lambda(G *g, Expr *e) {
     g->scope = saved_scope;
     g->indent = saved_indent;
     return arena_printf(g->a,
-                        "(LynFn){ .f = (void *)%s, .arity = %d, .env = %s }", name,
-                        e->nlparams, e->cap_env ? e->cap_env : "NULL");
+                        "(LynFn){ .f = { .%s = %s }, .arity = %d, .env = %s }",
+                        e->nlparams == 2 ? "fn2" : "fn1", name, e->nlparams,
+                        e->cap_env ? e->cap_env : "NULL");
 }
 
 static void release_lambda_arg(G *g, Expr *a) {
@@ -585,7 +639,7 @@ static const char *gen_route_lambda(G *g, Expr *h) {
     estmt(g, "LynFn %s = %s;", tmp, lf);
     const char *wrap = arena_printf(g->a, "lyn_route_%s", h->lambda_fn);
     buf_printf(&g->lambdas,
-               "static LynHttpResponse *%s(void *env, LynHttpRequest *req) {\n"
+               "static LYN_UNUSED LynHttpResponse *%s(void *env, LynHttpRequest *req) {\n"
                "  LynValue __r = %s(env, lyn_val_ptr((void *)req));\n"
                "  return (LynHttpResponse *)__r.as.p;\n}\n\n",
                wrap, h->lambda_fn);
@@ -657,14 +711,8 @@ static char *gen_expr(G *g, Expr *e) {
             buf_init(&b);
             for (int i = 0; i < e->nparts; i++)
                 if (e->parts[i].lit) buf_puts(&b, e->parts[i].lit);
-            Buf c;
-            buf_init(&c);
-            buf_puts(&c, "lyn_str_new(");
-            cstr(&c, b.data ? b.data : "");
-            buf_puts(&c, ")");
-            char *r = arena_strdup(g->a, c.data);
+            char *r = gen_str_parts_expr(g, b.data ? b.data : "");
             buf_free(&b);
-            buf_free(&c);
             return r;
         }
         case EX_INTERP: return gen_interp(g, e);
@@ -1070,7 +1118,7 @@ static char *gen_method(G *g, Expr *e) {
             } else {
                 const char *fnptr =
                     h->callee
-                        ? arena_printf(g->a, "(void *)lyn_fn_%s", h->callee->name)
+                        ? arena_printf(g->a, "lyn_fn_%s", h->callee->name)
                         : "NULL";
                 estmt(g, "lyn_http_route(%s, \"%s\", (%s)->data, (LynHandler)%s);",
                       rc, verb, a0, fnptr);
@@ -1422,7 +1470,7 @@ static char *gen_builtin_inner(G *g, Expr *e) {
                   z, reg);
         } else {
             const char *fp =
-                h->callee ? arena_printf(g->a, "(void *)lyn_fn_%s", h->callee->name)
+                h->callee ? arena_printf(g->a, "lyn_fn_%s", h->callee->name)
                           : "NULL";
             estmt(g, "lyn_http_route(%s, (%s)->data, (%s)->data, (LynHandler)%s);",
                   x, y, z, fp);
@@ -1639,10 +1687,12 @@ static void gen_stmt(G *g, Stmt *s) {
                                : "0";
             if (s->ty && s->ty->kind == TY_FN) {
                 estmt(g, "LynFn %s = %s;", cn, ce);
+                estmt(g, "(void)%s;", cn);
                 gscope_declare(g, cn, s->ty, 1);
                 break;
             }
             estmt(g, "%s %s = %s;", ctype(g, s->ty), cn, ce);
+            estmt(g, "(void)%s;", cn);
             gscope_declare(g, cn, s->ty, is_ref(s->ty));
             break;
         }
@@ -1775,12 +1825,12 @@ static void gen_stmt(G *g, Stmt *s) {
             sc->loop_id = id;
             for (int i = 0; i < s->then_s->nstmts; i++)
                 gen_stmt(g, s->then_s->stmts[i]);
-            estmt(g, "__cont%d: ;", id);
+            estmt(g, "__cont%d: LYN_UNUSED;", id);
             gen_cleanup(g, g->scope, sc->parent);
             gscope_pop(g);
             g->indent--;
             estmt(g, "}");
-            estmt(g, "__brk%d: ;", id);
+            estmt(g, "__brk%d: LYN_UNUSED;", id);
             break;
         }
         case ST_FOR: {
@@ -1800,12 +1850,12 @@ static void gen_stmt(G *g, Stmt *s) {
                 sc->loop_id = id;
                 for (int i = 0; i < s->then_s->nstmts; i++)
                     gen_stmt(g, s->then_s->stmts[i]);
-                estmt(g, "__cont%d: ;", id);
+                estmt(g, "__cont%d: LYN_UNUSED;", id);
                 gen_cleanup(g, g->scope, sc->parent);
                 gscope_pop(g);
                 g->indent--;
                 estmt(g, "}");
-                estmt(g, "__brk%d: ;", id);
+                estmt(g, "__brk%d: LYN_UNUSED;", id);
             } else {
                 char *it = tmpname(g, "it");
                 char *ce = gen_owned(g, s->iter);
@@ -1831,12 +1881,12 @@ static void gen_stmt(G *g, Stmt *s) {
                 gscope_declare(g, cn, elem, is_ref(elem));
                 for (int i = 0; i < s->then_s->nstmts; i++)
                     gen_stmt(g, s->then_s->stmts[i]);
-                estmt(g, "__cont%d: ;", id);
+                estmt(g, "__cont%d: LYN_UNUSED;", id);
                 gen_cleanup(g, g->scope, sc->parent);
                 gscope_pop(g);
                 g->indent--;
                 estmt(g, "}");
-                estmt(g, "__brk%d: ;", id);
+                estmt(g, "__brk%d: LYN_UNUSED;", id);
                 pending_release(g, it);
             }
             g->indent--;
@@ -2045,14 +2095,14 @@ static void gen_struct(G *g, StructDecl *s) {
         buf_printf(g->cur, "  %s %s;\n", ctype(g, s->fields[i].ty),
                    s->fields[i].name);
     buf_puts(g->cur, "};\n\n");
-    buf_printf(g->cur, "static void Lyn_%s__drop(void *self) {\n", s->name);
+    buf_printf(g->cur, "static LYN_UNUSED void Lyn_%s__drop(void *self) {\n", s->name);
     buf_printf(g->cur, "  Lyn_%s *s = (Lyn_%s *)self;\n", s->name, s->name);
     for (int i = 0; i < s->nfields; i++)
         if (is_ref(s->fields[i].ty))
             buf_printf(g->cur, "  if (s->%s) lyn_release_((void *)s->%s);\n",
                        s->fields[i].name, s->fields[i].name);
     buf_puts(g->cur, "}\n\n");
-    buf_printf(g->cur, "static Lyn_%s *Lyn_%s__new(void) {\n", s->name, s->name);
+    buf_printf(g->cur, "static LYN_UNUSED Lyn_%s *Lyn_%s__new(void) {\n", s->name, s->name);
     buf_printf(g->cur,
                "  Lyn_%s *o = (Lyn_%s *)lyn_obj_new(sizeof(Lyn_%s), "
                "Lyn_%s__drop);\n",
@@ -2064,7 +2114,7 @@ static void gen_struct(G *g, StructDecl *s) {
         buf_printf(g->cur, "  o->%s = %s;\n", f->name, ce);
     }
     buf_puts(g->cur, "  return o;\n}\n\n");
-    buf_printf(g->cur, "static bool Lyn_%s__inv(Lyn_%s *self) {\n", s->name, s->name);
+    buf_printf(g->cur, "static LYN_UNUSED bool Lyn_%s__inv(Lyn_%s *self) {\n", s->name, s->name);
     if (s->ninvs == 0) {
         buf_puts(g->cur, "  (void)self;\n  return true;\n}\n\n");
     } else {
@@ -2078,7 +2128,7 @@ static void gen_struct(G *g, StructDecl *s) {
         g->in_struct_inv = 0;
         buf_puts(g->cur, ";\n}\n\n");
     }
-    buf_printf(g->cur, "static LynJson *Lyn_%s__to_json(Lyn_%s *self) {\n", s->name,
+    buf_printf(g->cur, "static LYN_UNUSED LynJson *Lyn_%s__to_json(Lyn_%s *self) {\n", s->name,
                s->name);
     buf_puts(g->cur, "  LynJson *o = lyn_json_obj();\n");
     for (int i = 0; i < s->nfields; i++) {
@@ -2117,6 +2167,8 @@ static void gen_fn(G *g, FnDecl *f) {
     g->indent = 1;
     g->scope = NULL;
     gscope_push(g);
+    for (int i = 0; i < f->nparams; i++)
+        estmt(g, "(void)%s;", local_name(g, f->params[i].name));
 
     if (fn_has_old(f)) {
         for (int i = 0; i < f->nparams; i++) {
@@ -2129,6 +2181,7 @@ static void gen_fn(G *g, FnDecl *f) {
             } else {
                 estmt(g, "%s %s = %s;", ctype(g, pt), snap, cn);
             }
+            estmt(g, "(void)%s;", snap);
         }
         for (int gi = 0; gi < g->p->nglobals; gi++) {
             const char *gname = g->p->globals[gi]->name;
@@ -2178,7 +2231,7 @@ static void gen_fn(G *g, FnDecl *f) {
     g->indent = 0;
     g->cur = saved;
 
-    buf_printf(&g->bodies, "static %s lyn_fn_%s(", ctype(g, f->ret), f->name);
+    buf_printf(&g->bodies, "static LYN_UNUSED %s lyn_fn_%s(", ctype(g, f->ret), f->name);
     if (f->nparams == 0) buf_puts(&g->bodies, "void");
     for (int i = 0; i < f->nparams; i++) {
         if (i) buf_puts(&g->bodies, ", ");
@@ -2206,7 +2259,7 @@ char *gen_program(Arena *a, Program *p, Diags *d) {
 
     for (int i = 0; i < p->nfns; i++) {
         FnDecl *f = p->fns[i];
-        buf_printf(&g.protos, "static %s lyn_fn_%s(", ctype(&g, f->ret), f->name);
+        buf_printf(&g.protos, "static LYN_UNUSED %s lyn_fn_%s(", ctype(&g, f->ret), f->name);
         if (f->nparams == 0) buf_puts(&g.protos, "void");
         for (int k = 0; k < f->nparams; k++) {
             if (k) buf_puts(&g.protos, ", ");
@@ -2217,11 +2270,11 @@ char *gen_program(Arena *a, Program *p, Diags *d) {
     }
     buf_puts(&g.protos, "\n");
     for (int i = 0; i < p->nstructs; i++) {
-        buf_printf(&g.protos, "static Lyn_%s *Lyn_%s__new(void);\n", p->structs[i]->name,
+        buf_printf(&g.protos, "static LYN_UNUSED Lyn_%s *Lyn_%s__new(void);\n", p->structs[i]->name,
                    p->structs[i]->name);
-        buf_printf(&g.protos, "static bool Lyn_%s__inv(Lyn_%s *self);\n",
+        buf_printf(&g.protos, "static LYN_UNUSED bool Lyn_%s__inv(Lyn_%s *self);\n",
                    p->structs[i]->name, p->structs[i]->name);
-        buf_printf(&g.protos, "static LynJson *Lyn_%s__to_json(Lyn_%s *self);\n",
+        buf_printf(&g.protos, "static LYN_UNUSED LynJson *Lyn_%s__to_json(Lyn_%s *self);\n",
                    p->structs[i]->name, p->structs[i]->name);
     }
     buf_puts(&g.protos, "\n");
@@ -2233,6 +2286,9 @@ char *gen_program(Arena *a, Program *p, Diags *d) {
     buf_init(&out);
     buf_puts(&out, "/* generated by lyn " LYN_VERSION " — do not edit */\n");
     buf_puts(&out, "#include \"lyn_runtime.h\"\n\n");
+    buf_puts(&out, "#if defined(__GNUC__) || defined(__clang__)\n"
+                   "#define LYN_UNUSED __attribute__((unused))\n"
+                   "#else\n#define LYN_UNUSED\n#endif\n\n");
     for (int i = 0; i < p->nstructs; i++)
         buf_printf(&out, "typedef struct Lyn_%s Lyn_%s;\n", p->structs[i]->name,
                    p->structs[i]->name);
@@ -2240,7 +2296,7 @@ char *gen_program(Arena *a, Program *p, Diags *d) {
     for (int i = 0; i < p->nconsts; i++) {
         ConstDecl *k = p->consts[i];
         if (k->ty->kind == TY_STR) {
-            buf_printf(&out, "static LynStr *lyn_const_%s(void);\n", k->name);
+            buf_printf(&out, "static LYN_UNUSED LynStr *lyn_const_%s(void);\n", k->name);
         } else if (k->ty->kind == TY_FLOAT) {
             buf_printf(&out, "static const double lyn_const_%s = %s;\n", k->name,
                        (k->init && k->init->kind == EX_FLOAT)
@@ -2259,21 +2315,16 @@ char *gen_program(Arena *a, Program *p, Diags *d) {
     for (int i = 0; i < p->nconsts; i++) {
         ConstDecl *k = p->consts[i];
         if (k->ty->kind != TY_STR) continue;
-        buf_printf(&out, "static LynStr *lyn_const_%s(void) {\n  return lyn_str_new(",
-                   k->name);
-        Buf q;
-        buf_init(&q);
         const char *lit = "";
         if (k->init && k->init->kind == EX_STR && k->init->nparts > 0 &&
             k->init->parts[0].lit)
             lit = k->init->parts[0].lit;
-        cstr(&q, lit);
-        buf_puts(&out, q.data);
-        buf_puts(&out, ");\n}\n\n");
-        buf_free(&q);
+        char *expr = gen_str_parts_expr(&g, lit);
+        buf_printf(&out, "static LYN_UNUSED LynStr *lyn_const_%s(void) {\n  return %s;\n}\n\n",
+                   k->name, expr);
     }
     for (int i = 0; i < g.nconv; i++)
-        buf_printf(&out, "static LynJson *%s(LynValue v);\n", g.conv_names[i]);
+        buf_printf(&out, "static LYN_UNUSED LynJson *%s(LynValue v);\n", g.conv_names[i]);
     buf_puts(&out, "\n");
     buf_puts(&out, g.protos.data ? g.protos.data : "");
     buf_puts(&out, g.structs.data ? g.structs.data : "");
@@ -2298,7 +2349,7 @@ char *gen_program(Arena *a, Program *p, Diags *d) {
         }
         g.cur = NULL;
         g.scope = NULL;
-        buf_puts(&out, "static void lyn_globals_init(void) {\n");
+        buf_puts(&out, "static LYN_UNUSED void lyn_globals_init(void) {\n");
         buf_puts(&out, ginit.data ? ginit.data : "");
         buf_puts(&out, "}\n\n");
         buf_free(&ginit);

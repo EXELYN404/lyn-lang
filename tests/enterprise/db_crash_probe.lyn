@@ -1,0 +1,41 @@
+import std.io
+import std.json
+import std.db
+
+fn main() -> int {
+    let args = io.args()
+    if len(args) < 2 {
+        io.println("usage: db_crash_probe write|read <path> [count]")
+        return 2
+    }
+    let mode = args[0]
+    let path = args[1]
+    let count = if len(args) > 2 { args[2].to_int() } else { 100 }
+    if mode == "write" {
+        fs.remove(path)
+        let db = db.open(path)?
+        let mut i = 0
+        while i < count {
+            let doc = json.object()
+            json.set_str(doc, "name", "row-" + i.to_str())
+            db.insert(db, "rows", doc)
+            i = i + 1
+        }
+        io.println(db.count(db, "rows").to_str())
+        db.close(db)
+        return 0
+    }
+    if mode == "read" {
+        let db = db.open(path)?
+        io.println(db.count(db, "rows").to_str())
+        let rows = db.all(db, "rows")
+        if len(rows) > 0 {
+            let first = rows[0]
+            io.println(json.get_str(first, "name").unwrap_or("?"))
+        }
+        db.close(db)
+        return 0
+    }
+    io.println("unknown mode")
+    return 2
+}

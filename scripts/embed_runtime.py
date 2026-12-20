@@ -35,20 +35,14 @@ def c_escape(text: str) -> str:
     return "".join(out)
 
 
-def chunk_literals(text: str, size: int = 1800) -> str:
-    esc = c_escape(text)
-    parts = []
-    i = 0
-    while i < len(esc):
-        cut = min(i + size, len(esc))
-        # never split an escape sequence
-        while cut < len(esc) and cut > i and esc[cut - 1] == "\\":
-            cut -= 1
-        parts.append('"%s"' % esc[i:cut])
-        i = cut
-    if not parts:
-        parts.append('""')
-    return "\n    ".join(parts)
+def char_array(text: str) -> list[str]:
+    data = text.encode("utf-8")
+    lines = []
+    for i in range(0, len(data), 20):
+        lines.append("    " + ", ".join(str(b if b < 128 else b - 256) for b in data[i:i + 20]) + ",")
+    if not lines:
+        lines.append("    0,")
+    return lines
 
 
 def main() -> int:
@@ -60,13 +54,18 @@ def main() -> int:
     for f in FILES:
         print('    "%s",' % f)
     print("};\n")
-    print("const char *const lyn_rt_texts[] = {")
-    for f in FILES:
+    for i, f in enumerate(FILES):
         path = os.path.join(root, f)
         with open(path, "r", encoding="utf-8") as fh:
             text = fh.read()
-        print("    /* %s */" % f)
-        print("    %s," % chunk_literals(text))
+        print("/* %s */" % f)
+        print("static const char lyn_rt_text_%d[] = {" % i)
+        for line in char_array(text):
+            print(line)
+        print("};\n")
+    print("const char *const lyn_rt_texts[] = {")
+    for i in range(len(FILES)):
+        print("    lyn_rt_text_%d," % i)
     print("};")
     return 0
 

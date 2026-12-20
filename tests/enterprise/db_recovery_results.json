@@ -1,0 +1,47 @@
+{
+  "scenarios": [
+    {
+      "name": "clean",
+      "count": 100,
+      "ms": 13.342
+    },
+    {
+      "name": "garbage_tail",
+      "count": 100,
+      "ms": 12.781
+    },
+    {
+      "name": "partial_tail",
+      "count": 100,
+      "ms": 14.031
+    },
+    {
+      "name": "truncated_tail",
+      "count": 99,
+      "ms": 13.516
+    },
+    {
+      "name": "corrupt_middle",
+      "count": 2,
+      "ms": 10.728
+    },
+    {
+      "name": "empty",
+      "count": 0,
+      "ms": 10.237
+    },
+    {
+      "name": "invalid_records",
+      "count": 0,
+      "ms": 10.169
+    },
+    {
+      "name": "sigkill_mid_write",
+      "count": 467,
+      "ms": 17.48
+    }
+  ],
+  "max_ms": 125.716,
+  "failures": 0,
+  "pass": true
+}

@@ -20,11 +20,11 @@ static void usage(void) {
     printf("usage:\n");
     printf("  lyn init <project>            scaffold lyn.toml, src/main.lyn, src/util.lyn, AGENTS.md\n");
     printf("  lyn run <file.lyn> [-- args]  compile and execute\n");
-    printf("  lyn build <file.lyn> [-o out] [--release] [--asan]\n");
+    printf("  lyn build <file.lyn> [-o out] [--release] [--asan] [--ubsan]\n");
     printf("  lyn verify <file.lyn> [--ai-json]\n");
     printf("  lyn fmt <file.lyn> [--check]  deterministic formatter\n");
     printf("  lyn doc [--ai]                reference for humans and LLM agents\n");
-    printf("  lyn doctor                    check LYN_HOME, compiler and ASan\n");
+    printf("  lyn doctor                    check LYN_HOME, compiler and sanitizers\n");
     printf("  lyn version\n");
 }
 
@@ -196,7 +196,7 @@ static int materialize_runtime(const char *dir) {
 
 /* Compiles the runtime sources into .o files inside dir (cached). */
 static int build_runtime_objects(const char *dir, const char *srcdir, const char *cc,
-                                 int asan, char *objs, size_t objcap) {
+                                 int asan, int ubsan, char *objs, size_t objcap) {
     char cmd[PATH_MAX * 8];
     objs[0] = 0;
     for (int i = 0; i < lyn_rt_count; i++) {
@@ -211,12 +211,16 @@ static int build_runtime_objects(const char *dir, const char *srcdir, const char
         char base[256];
         snprintf(base, sizeof base, "%s", name);
         base[strlen(base) - 2] = 0;
-        snprintf(obj, sizeof obj, "%s/%s%s.o", dir, base, asan ? "-asan" : "");
+        snprintf(obj, sizeof obj, "%s/%s%s.o", dir, base,
+                 asan && ubsan ? "-asan-ubsan" : asan ? "-asan" : ubsan ? "-ubsan" : "");
         struct stat st;
         if (stat(obj, &st) != 0) {
+            const char *san = asan && ubsan ? " -fsanitize=address,undefined -g"
+                              : asan ? " -fsanitize=address -g"
+                              : ubsan ? " -fsanitize=undefined -g" : "";
             snprintf(cmd, sizeof cmd,
                      "%s -std=c11 -D_GNU_SOURCE -O2 -w%s -I %s -c %s -o %s", cc,
-                     asan ? " -fsanitize=address -g" : "", dir, src, obj);
+                     san, dir, src, obj);
             if (getenv("LYN_DEBUG")) fprintf(stderr, "lyn: %s\n", cmd);
             if (run_cmd((char *const[]){"/bin/sh", "-c", cmd, NULL}) != 0) return -1;
         }
@@ -464,12 +468,22 @@ static int cmd_verify(const char *path, int ai_json) {
     return rc;
 }
 
-static int cmd_build(const char *path, const char *outpath, int release, int asan) {
+static int cmd_build(const char *path, const char *outpath, int release, int asan,
+                     int ubsan) {
     Compile c;
     int rc = compile_file(path, &c, 1, 1);
     if (rc != 0) {
         diags_print_human(&c.diags, path);
         return rc;
+    }
+    int has_main = 0;
+    for (int i = 0; i < c.prog->nfns; i++)
+        if (strcmp(c.prog->fns[i]->name, "main") == 0) has_main = 1;
+    if (!has_main) {
+        fprintf(stderr,
+                "lyn: error[E1119]: build target has no `main` function\n"
+                "  hint: add `fn main() -> int { return 0 }`\n");
+        return 2;
     }
     char rt_dir[1024];
     snprintf(rt_dir, sizeof rt_dir, "%s/rt-%016llx", cache_root(),
@@ -490,7 +504,7 @@ static int cmd_build(const char *path, const char *outpath, int release, int asa
     const char *cc = getenv("LYN_CC");
     if (!cc || !*cc) cc = detect_cc(ccbuf, sizeof ccbuf) ? ccbuf : "cc";
     char objs[4096];
-    if (build_runtime_objects(rt_dir, srcdir, cc, asan, objs, sizeof objs) != 0) {
+    if (build_runtime_objects(rt_dir, srcdir, cc, asan, ubsan, objs, sizeof objs) != 0) {
         fprintf(stderr, "lyn: runtime compilation failed\n");
         return 1;
     }
@@ -502,9 +516,12 @@ static int cmd_build(const char *path, const char *outpath, int release, int asa
         return 1;
     }
     char cmd[PATH_MAX * 8];
+    const char *san = asan && ubsan ? "-fsanitize=address,undefined -g "
+                      : asan ? "-fsanitize=address -g "
+                      : ubsan ? "-fsanitize=undefined -g " : "";
     snprintf(cmd, sizeof cmd, "%s -std=c11 -D_GNU_SOURCE %s%s -I %s %s%s %s %s -o %s "
                               "-lpthread -lm",
-             cc, release ? "-O2 -s " : "-O1 -g ", asan ? "-fsanitize=address -g " : "",
+             cc, release ? "-O2 -s " : "-O1 -g ", san,
              rt_dir, srcdir ? "-I " : "", srcdir ? srcdir : "", cpath, objs, out);
     if (getenv("LYN_DEBUG")) fprintf(stderr, "lyn link: %s\n", cmd);
     int brc = run_cmd((char *const[]){"/bin/sh", "-c", cmd, NULL});
@@ -517,13 +534,13 @@ static int cmd_build(const char *path, const char *outpath, int release, int asa
     return 0;
 }
 
-static int cmd_run(const char *path, int argc, char **argv, int asan) {
+static int cmd_run(const char *path, int argc, char **argv, int asan, int ubsan) {
     char out[1024];
     snprintf(out, sizeof out, "%s/lyn-run-%d", cache_root(), (int)getpid());
     char dir[1024];
     snprintf(dir, sizeof dir, "%s", cache_root());
     mkdir_p(dir);
-    int rc = cmd_build(path, out, 0, asan);
+    int rc = cmd_build(path, out, 0, asan, ubsan);
     if (rc != 0) return rc;
     pid_t pid = fork();
     if (pid == 0) {
@@ -880,13 +897,14 @@ int main(int argc, char **argv) {
             return 1;
         }
         const char *out = NULL;
-        int release = 0, asan = 0;
+        int release = 0, asan = 0, ubsan = 0;
         for (int i = 3; i < argc; i++) {
             if (!strcmp(argv[i], "-o") && i + 1 < argc) out = argv[++i];
             else if (!strcmp(argv[i], "--release")) release = 1;
             else if (!strcmp(argv[i], "--asan")) asan = 1;
+            else if (!strcmp(argv[i], "--ubsan")) ubsan = 1;
         }
-        return cmd_build(argv[2], out, release, asan);
+        return cmd_build(argv[2], out, release, asan, ubsan);
     }
     if (!strcmp(cmd, "run")) {
         if (argc < 3) {
@@ -894,17 +912,18 @@ int main(int argc, char **argv) {
             return 1;
         }
         int sep = argc;
-        int asan = 0;
+        int asan = 0, ubsan = 0;
         for (int i = 3; i < argc; i++) {
             if (!strcmp(argv[i], "--")) {
                 sep = i;
                 break;
             }
             if (!strcmp(argv[i], "--asan")) asan = 1;
+            else if (!strcmp(argv[i], "--ubsan")) ubsan = 1;
         }
         int nargs = sep < argc ? argc - sep - 1 : 0;
         char **args = sep < argc ? &argv[sep + 1] : NULL;
-        return cmd_run(argv[2], nargs, args, asan);
+        return cmd_run(argv[2], nargs, args, asan, ubsan);
     }
     if (!strcmp(cmd, "fmt")) {
         if (argc < 3) {

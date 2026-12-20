@@ -40,50 +40,67 @@ static DbTable *db_table(LynDb *db, const char *name, int create) {
     return t;
 }
 
-static void db_apply(LynDb *db, char op, const char *table, const char *id,
-                     const char *json) {
+static int db_apply(LynDb *db, char op, const char *table, const char *id,
+                    const char *json) {
+    if (op != 'I' && op != 'U' && op != 'D') return 0;
+    if (!table || !*table || !id || !*id) return 0;
     DbTable *t = db_table(db, table, op != 'D');
-    if (!t) return;
+    if (!t) return op == 'D';
     LynStr *kid = lyn_str_new(id);
     if (op == 'D') {
         lyn_map_del(t->rows, lyn_val_ptr(kid));
         lyn_release_(kid);
-        return;
+        return 1;
     }
     LynStr *js = lyn_str_new(json);
     LynRes *r = lyn_json_decode(js);
     lyn_release_(js);
+    int ok = 0;
     if (lyn_res_is_ok(r)) {
         LynJson *doc = (LynJson *)lyn_res_get(r).as.p;
         lyn_map_set(t->rows, lyn_val_ptr(kid), lyn_val_ptr(doc));
+        ok = 1;
     }
     lyn_release_(r);
     lyn_release_(kid);
+    return ok;
 }
 
 static void db_replay(LynDb *db) {
     if (!db->wal) return;
+    fflush(db->wal);
     fseek(db->wal, 0, SEEK_SET);
     char *line = NULL;
     size_t cap = 0;
     ssize_t n;
+    off_t good_end = 0, pos = 0;
     while ((n = getline(&line, &cap, db->wal)) > 0) {
-        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0;
-        if (n < 5) continue;
+        pos += (off_t)n;
+        if (n == 0 || line[n - 1] != '\n') break;
+        ssize_t m = n;
+        while (m > 0 && (line[m - 1] == '\n' || line[m - 1] == '\r')) line[--m] = 0;
+        if (m < 5) break;
         char *p = line;
         char op = *p++;
-        if (*p != '\t') continue;
+        if (*p != '\t') break;
         p++;
         char *t1 = strchr(p, '\t');
-        if (!t1) continue;
+        if (!t1) break;
         *t1 = 0;
         char *id = t1 + 1;
         char *t2 = strchr(id, '\t');
-        if (!t2) continue;
+        if (!t2) break;
         *t2 = 0;
         const char *json = t2 + 1;
-        db_apply(db, op, p, id, json);
+        if (!db_apply(db, op, p, id, json)) break;
         db->records++;
+        good_end = pos;
+    }
+    if (good_end < pos) {
+        fflush(db->wal);
+        if (ftruncate(fileno(db->wal), good_end) != 0) {
+            /* keep the file readable even if truncation is unavailable */
+        }
     }
     free(line);
     fseek(db->wal, 0, SEEK_END);
@@ -286,5 +303,4 @@ void lyn_db_close(LynDb *db) {
     pthread_mutex_lock(&db->lock);
     db_compact(db);
     pthread_mutex_unlock(&db->lock);
-    lyn_release_(db);
 }

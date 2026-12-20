@@ -30,6 +30,16 @@ jobs:
         run: python3 tests/http/load_test.py
       - name: Round 3b - HTTP rate limiter
         run: python3 tests/http/rate_limit_test.py
+      - name: Enterprise - compiler fuzz
+        run: python3 tests/enterprise/fuzz_test.py
+      - name: Enterprise - strict C99 and sanitizers
+        run: python3 tests/enterprise/strict_compiler_test.py
+      - name: Enterprise - HTTP/JSON fuzz
+        run: python3 tests/enterprise/http_json_fuzz_test.py
+      - name: Enterprise - WAL crash recovery
+        run: python3 tests/enterprise/db_crash_recovery_test.py
+      - name: Enterprise - endurance soak
+        run: python3 tests/enterprise/endurance_test.py --seconds 5 --threads 8
       - name: Build SaaS example
         run: ./lyn build examples/exelyn_agent_cloud/src/main.lyn -o /tmp/exelyn-agent-cloud --release
       - name: SaaS end-to-end

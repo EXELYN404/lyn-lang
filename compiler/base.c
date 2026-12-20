@@ -149,6 +149,35 @@ void diag_add(Diags *d, const char *code, const char *kind, int is_error,
     else d->warnings++;
 }
 
+static int utf8_len(const unsigned char *p) {
+    if (p[0] >= 0xC2 && p[0] <= 0xDF)
+        return p[1] >= 0x80 && p[1] <= 0xBF ? 2 : 0;
+    if (p[0] == 0xE0)
+        return p[1] >= 0xA0 && p[1] <= 0xBF && p[2] >= 0x80 && p[2] <= 0xBF ? 3 : 0;
+    if (p[0] >= 0xE1 && p[0] <= 0xEC)
+        return p[1] >= 0x80 && p[1] <= 0xBF && p[2] >= 0x80 && p[2] <= 0xBF ? 3 : 0;
+    if (p[0] == 0xED)
+        return p[1] >= 0x80 && p[1] <= 0x9F && p[2] >= 0x80 && p[2] <= 0xBF ? 3 : 0;
+    if (p[0] >= 0xEE && p[0] <= 0xEF)
+        return p[1] >= 0x80 && p[1] <= 0xBF && p[2] >= 0x80 && p[2] <= 0xBF ? 3 : 0;
+    if (p[0] == 0xF0)
+        return p[1] >= 0x90 && p[1] <= 0xBF && p[2] >= 0x80 && p[2] <= 0xBF &&
+                       p[3] >= 0x80 && p[3] <= 0xBF
+                   ? 4
+                   : 0;
+    if (p[0] >= 0xF1 && p[0] <= 0xF3)
+        return p[1] >= 0x80 && p[1] <= 0xBF && p[2] >= 0x80 && p[2] <= 0xBF &&
+                       p[3] >= 0x80 && p[3] <= 0xBF
+                   ? 4
+                   : 0;
+    if (p[0] == 0xF4)
+        return p[1] >= 0x80 && p[1] <= 0x8F && p[2] >= 0x80 && p[2] <= 0xBF &&
+                       p[3] >= 0x80 && p[3] <= 0xBF
+                   ? 4
+                   : 0;
+    return 0;
+}
+
 static void json_escape(Buf *b, const char *s) {
     if (!s) return;
     for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
@@ -159,8 +188,19 @@ static void json_escape(Buf *b, const char *s) {
             case '\r': buf_puts(b, "\\r"); break;
             case '\t': buf_puts(b, "\\t"); break;
             default:
-                if (*p < 0x20) buf_printf(b, "\\u%04x", *p);
-                else buf_putc(b, (char)*p);
+                if (*p < 0x20) {
+                    buf_printf(b, "\\u%04x", *p);
+                } else if (*p < 0x80) {
+                    buf_putc(b, (char)*p);
+                } else {
+                    int n = utf8_len(p);
+                    if (n == 0) {
+                        buf_puts(b, "\\ufffd");
+                    } else {
+                        for (int i = 0; i < n; i++) buf_putc(b, (char)p[i]);
+                        p += n - 1;
+                    }
+                }
         }
     }
 }

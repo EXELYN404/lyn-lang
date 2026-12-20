@@ -10,7 +10,7 @@
   <a href="https://github.com/Exelyn-Research/lyn-lang/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/release-v1.0.0-0284C7?style=flat-square" alt="Release v1.0.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0F172A?style=flat-square" alt="License Apache-2.0"></a>
   <img src="https://img.shields.io/badge/platform-Linux%20x86__64-0F172A?style=flat-square" alt="Platform Linux x86_64">
-  <img src="https://img.shields.io/badge/compiler-303%20KB-0F172A?style=flat-square" alt="Compiler 303 KB">
+  <img src="https://img.shields.io/badge/compiler-311%20KB-0F172A?style=flat-square" alt="Compiler 311 KB">
   <img src="https://img.shields.io/badge/tests-42%2F42%20%C2%B7%20ASan%2032%2F32-22C55E?style=flat-square" alt="Tests passing">
 </p>
 
@@ -238,7 +238,7 @@ Measured on the release build with `cc -O2` on an x86_64 Linux host. The benchma
 | SaaS build, full example | **0.50 s** |
 | SaaS binary, SPA + contracts | **171 KB** |
 | Concurrency suite, 100 connections | **~5.6k req/s, p99 ~22 ms, 0 failures** |
-| Compiler binary, `-O2 -s` | **303 KB** |
+| Compiler binary, `-O2 -s` | **311 KB** |
 
 The numbers describe a specific machine and workload. They are useful for tracking regressions and for sizing a build step, not for ranking languages in the abstract.
 
@@ -381,6 +381,44 @@ Current results:
 | HTTP concurrency | 2,000 requests, 0 failures |
 | Rate limiter | Burst of 3 → 200, overflow → 429 |
 | Exelyn Agent Cloud E2E | 47 / 47 |
+
+### Enterprise hardening audits
+
+The v1.0 hardening pass adds adversarial compiler, HTTP, WAL, portability, and
+soak audits. Each one is reproducible from a clean checkout and writes a JSON
+result next to its script.
+
+| Audit | Command | Result |
+| --- | --- | --- |
+| Compiler fuzz | `python3 tests/enterprise/fuzz_test.py` | 615 inputs, 0 crashes/hangs, 585 structured diagnostics |
+| Strict C99 + ASan | `python3 tests/enterprise/strict_compiler_test.py` | compiler, 7 runtime objects, 2 generated programs warning-free; ASan+UBSan clean |
+| HTTP/JSON fuzz | `python3 tests/enterprise/http_json_fuzz_test.py` | 201 malformed/valid requests, 0 failures |
+| WAL crash recovery | `python3 tests/enterprise/db_crash_recovery_test.py` | 8 scenarios including SIGKILL, valid prefix recovered |
+| Endurance soak | `python3 tests/enterprise/endurance_test.py --seconds 20 --threads 8` | 147,950 requests, 7,397 req/s, p99 2.687 ms, 0 errors, stable RSS |
+
+Measured on this host with GCC 14.2.0:
+
+| Enterprise metric | Result |
+| --- | ---: |
+| Compiler fuzz cases | 615 |
+| Compiler fuzz max verify / build | 10.27 ms / 59.89 ms |
+| Strict generated C, full SaaS | 203,513 bytes |
+| HTTP fuzz p99 / max | 0.658 ms / 4.635 ms |
+| Rate limiter burst / overflow | 30 × 200 / 50 × 429 |
+| WAL max reopen | 125.7 ms |
+| Soak throughput / p99 | 7,397.5 req/s / 2.687 ms |
+| Soak RSS start / end | 2,088 / 2,088 KB |
+| Soak request errors | 0 |
+
+The hardening pass also fixed issues these audits exposed: HTTP pipelining now
+preserves leftover bytes per connection, oversized headers are rejected even
+when they arrive in one read, `db.close` no longer double-releases, runtime
+error/option constructors no longer leak temporaries, and the embedded runtime
+is emitted as byte arrays so the compiler itself builds under
+`-Werror=overlength-strings`.
+
+Full audit notes and result files are in
+[`tests/enterprise/`](tests/enterprise/).
 
 ---
 
