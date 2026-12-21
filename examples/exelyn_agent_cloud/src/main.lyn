@@ -173,7 +173,24 @@ footer{border-top:1px solid rgba(255,255,255,.06);padding:34px 0 60px;color:var(
 .tabs button{flex:1;border:0;background:transparent;color:var(--muted);font-family:inherit;font-size:13.5px;padding:9px;border-radius:9px;cursor:pointer}
 .tabs button.on{background:rgba(255,255,255,.09);color:var(--ink)}
 .err{color:var(--bad);font-size:13px;min-height:18px;margin-top:8px}
-@media(max-width:900px){.hero,.play{grid-template-columns:1fr}.grid3,.prices{grid-template-columns:1fr}}
+@media(max-width:900px){
+  nav .inner{flex-wrap:wrap;gap:12px 18px;padding:14px 20px}
+  .wm-sub{display:none}.spacer{display:none}
+  .brand{flex:1 1 auto}
+  nav a.link{font-size:13px}
+  .btn{padding:9px 16px;font-size:13px}
+  .hero,.play{grid-template-columns:1fr}
+  .hero{padding-top:56px}
+  .grid3,.prices{grid-template-columns:1fr}
+}
+@media(max-width:520px){
+  .wrap{padding:0 20px}
+  nav .inner{padding:13px 20px}
+  .proof{display:grid;grid-template-columns:1fr 1fr;gap:18px 24px}
+  .play{padding:20px}
+  section{padding:64px 0}
+  h1{font-size:clamp(36px,10vw,46px)}
+}
 </style>
 </head>
 <body>
@@ -191,7 +208,7 @@ footer{border-top:1px solid rgba(255,255,255,.06);padding:34px 0 60px;color:var(
 <div class="wrap">
   <div class="hero">
     <div>
-      <div class="eyebrow"><span class="dot"></span> Lyn 1.0 · contract-verified runtime</div>
+      <div class="eyebrow"><span class="dot"></span> Lyn 1.2 · contract-verified runtime</div>
       <h1>AI agents you can <em>prove</em> correct.</h1>
       <p class="lede">Exelyn Agent Cloud runs autonomous agents on Lyn, a compiled language where every
       function carries <span class="mono">requires</span>, <span class="mono">ensures</span> and
@@ -203,9 +220,9 @@ footer{border-top:1px solid rgba(255,255,255,.06);padding:34px 0 60px;color:var(
       </div>
       <div class="proof">
         <div><b>0.51 s</b>SaaS release build</div>
-        <div><b>195 KB</b>native binary</div>
-        <div><b>0</b>runtime leaks</div>
-        <div><b>5.6k</b>req/s load-tested</div>
+        <div><b>195 KB</b>native SaaS binary</div>
+        <div><b>0</b>ASan leaks</div>
+        <div><b>27.1k</b>HTTP req/s, keep-alive</div>
       </div>
     </div>
     <div class="glass terminal">
@@ -291,8 +308,8 @@ footer{border-top:1px solid rgba(255,255,255,.06);padding:34px 0 60px;color:var(
           </tr>
           <tr style="border-top:1px solid rgba(255,255,255,.06)">
             <td style="padding:11px 8px;color:#8C8C8C">THIS HOST</td>
-            <td style="color:var(--ok)">81 ms · 103 KB · 26.7k req/s</td><td>not installed</td><td>not installed</td>
-            <td>77 ms · 16 KB · 35.5k req/s</td><td>not installed</td><td>research preview</td>
+            <td style="color:var(--ok)">81 ms · 103 KB · 27.1k req/s</td><td>not installed</td><td>not installed</td>
+            <td>78 ms · 16 KB · 36.4k req/s</td><td>not installed</td><td>research preview</td>
           </tr>
           <tr style="border-top:1px solid rgba(255,255,255,.06)">
             <td style="padding:11px 8px;color:#8C8C8C">FOOTPRINT</td>
@@ -301,8 +318,8 @@ footer{border-top:1px solid rgba(255,255,255,.06);padding:34px 0 60px;color:var(
           </tr>
         </tbody>
       </table>
-      <p class="sub" style="margin:18px 0 0;font-size:12.5px">Measured on this host: Lyn 81 ms / 103 KB / 26,669 req/s at 0.407 ms p99 ·
-      C 64 ms / 16 KB / 34,378 req/s · C++ 77 ms / 16 KB / 35,521 req/s. Rust, Go, Zig and Rattle columns
+      <p class="sub" style="margin:18px 0 0;font-size:12.5px">Measured on this host: Lyn 81 ms / 103 KB / 27,104 req/s at 0.811 ms p99 ·
+      C 62 ms / 16 KB / 37,901 req/s · C++ 78 ms / 16 KB / 36,416 req/s. Rust, Go, Zig and Rattle columns
       describe compiler and runtime architecture plus typical deployment profiles; they are not presented as
       measurements from this machine.</p>
     </div>
@@ -311,7 +328,7 @@ footer{border-top:1px solid rgba(255,255,255,.06);padding:34px 0 60px;color:var(
         <div class="row"><span class="nm">Compile, minimal CLI</span><div class="bar"><i style="width:81%"></i></div><span class="v">81 ms</span></div>
         <div class="row"><span class="nm">Peak compiler RSS</span><div class="bar"><i style="width:42%"></i></div><span class="v">27 MB</span></div>
         <div class="row" style="margin-top:8px"><span class="nm">Minimal CLI binary</span><div class="bar"><i style="width:68%"></i></div><span class="v">103 KB</span></div>
-        <div class="row"><span class="nm">HTTP throughput</span><div class="bar"><i style="width:86%"></i></div><span class="v">26,669 req/s</span></div>
+        <div class="row"><span class="nm">HTTP throughput</span><div class="bar"><i style="width:90%"></i></div><span class="v">27,104 req/s</span></div>
         <div class="row" style="margin-top:8px"><span class="nm">SaaS build</span><div class="bar"><i style="width:6%"></i></div><span class="v">0.51 s</span></div>
         <div class="row"><span class="nm">SaaS binary</span><div class="bar"><i style="width:17%"></i></div><span class="v">195 KB</span></div>
       </div>
@@ -341,7 +358,7 @@ footer{border-top:1px solid rgba(255,255,255,.06);padding:34px 0 60px;color:var(
   </section>
 
   <footer>
-    <div>© 2026 Exelyn-Research · Lyn 1.0 · Apache-2.0</div>
+    <div>© 2026 Exelyn-Research · Lyn 1.2 · Apache-2.0</div>
     <div>Built with Lyn → C99 → native. No LLVM harmed.</div>
   </footer>
 </div>

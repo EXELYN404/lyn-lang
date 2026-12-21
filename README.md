@@ -446,17 +446,17 @@ $ lyn doctor
 Lyn 1.2.0 is measured on a release build with `cc -O2` on a 4-core x86_64 Linux host. The harness is reproducible with `./benchmarks/run_benchmarks.sh`; raw results live in `benchmarks/results.md`.
 
 <p align="center">
-  <img src="assets/metrics.svg" alt="Lyn v1.2.0 measured profile: 78 ms compile, 27 MB peak RSS, 103 KB CLI binary, 25,806 req/s at 0.72 ms p99" width="100%">
+  <img src="assets/metrics.svg" alt="Lyn v1.2.0 measured profile: 81 ms compile, 27 MB peak RSS, 103 KB CLI binary, 27,104 req/s at 0.811 ms p99" width="100%">
 </p>
 
 | Lyn v1.2.0, release build | Measured |
 | --- | ---: |
-| Compile, recursive `fib(32)` | **78 ms** |
+| Compile, recursive `fib(32)` | **81 ms** |
 | Peak compile RSS | **27 MB** |
 | CLI binary, `-O2 -s` | **103 KB** |
 | Full SaaS binary, SPA + contracts | **195 KB** |
-| HTTP throughput, 5,000 keep-alive requests | **25,806 req/s** |
-| HTTP p99 latency | **0.72 ms** |
+| HTTP throughput, 5,000 keep-alive requests | **27,104 req/s** |
+| HTTP p99 latency | **0.811 ms** |
 | Endurance soak | **148,393 requests at 2.04 MB flat RSS** |
 | Full SaaS build | **0.51 s** |
 | Compiler binary, `-O2 -s` | **439 KB** |
@@ -485,10 +485,10 @@ numbers produced by this harness.
 
 | Language | Host status | Compile | Binary | HTTP req/s | p99 | Contracts |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| **Lyn** | measured | **78 ms** | **103 KB** | **25,806** | **0.72 ms** | `requires` / `ensures` / `invariant` / `old` |
+| **Lyn** | measured | **81 ms** | **103 KB** | **27,104** | **0.811 ms** | `requires` / `ensures` / `invariant` / `old` |
 | **Rust** | toolchain absent | baseline: slower than C | 300 KB–2 MB typical | baseline: LLVM-class | baseline: low | external crates/macros |
 | **Go** | toolchain absent | baseline: fast | 2–8 MB static | baseline: GC runtime | baseline: low ms | none |
-| **C++20** | measured (g++) | **77 ms** | **16 KB** | **33,195** | **1.545 ms** | none until C++26 |
+| **C++20** | measured (g++) | **78 ms** | **16 KB** | **36,416** | **1.557 ms** | none until C++26 |
 | **Zig** | toolchain absent | baseline: fast | 100 KB–1 MB typical | baseline: native | baseline: low | none |
 | **Anthropic Rattle** | research preview absent | research toolchain | research artifact | not packaged | not packaged | dependent-type / AnTT proofs |
 
