@@ -110,6 +110,67 @@ def run_case(path):
     return problems
 
 
+def verify_directory_regression():
+    """Directory verification discovers nested .lyn files without crashing."""
+    work = os.path.join(ROOT, ".build", "verify-dir")
+    shutil.rmtree(work, ignore_errors=True)
+    nested = os.path.join(work, "nested")
+    os.makedirs(nested)
+    with open(os.path.join(work, "main.lyn"), "w", encoding="utf-8") as fh:
+        fh.write("fn main() -> int { return 0 }\n")
+    with open(os.path.join(nested, "helper.lyn"), "w", encoding="utf-8") as fh:
+        fh.write("fn helper(x: int) -> int\n"
+                 "    requires x >= 0\n"
+                 "    ensures result >= 0\n"
+                 "{ return x + 1 }\n")
+
+    problems = []
+    text = subprocess.run([LYN, "verify", work], capture_output=True, text=True)
+    if text.returncode != 0:
+        problems.append("directory verify exit %d: %s" %
+                        (text.returncode, (text.stderr or text.stdout)[:300]))
+    if "verified 2 file(s)" not in text.stdout:
+        problems.append("directory verify missing file summary: %r" % text.stdout[:300])
+
+    for args in (["--ai-json"], ["--ai-json", "--prove"]):
+        p = subprocess.run([LYN, "verify", work] + args, capture_output=True,
+                           text=True)
+        if p.returncode != 0:
+            problems.append("directory verify %s exit %d: %s" %
+                            (" ".join(args), p.returncode,
+                             (p.stderr or p.stdout)[:300]))
+        try:
+            doc = json.loads(p.stdout)
+        except json.JSONDecodeError:
+            problems.append("directory verify %s produced invalid JSON: %r" %
+                            (" ".join(args), p.stdout[:300]))
+            continue
+        if not doc.get("ok") or doc.get("errors") != 0:
+            problems.append("directory verify %s expected ok: %r" %
+                            (" ".join(args), doc))
+        if len(doc.get("files", [])) != 2 or not all(
+                item.get("ok") for item in doc.get("files", [])):
+            problems.append("directory verify %s did not cover both files" %
+                            " ".join(args))
+
+    with open(os.path.join(work, "bad.lyn"), "w", encoding="utf-8") as fh:
+        fh.write("fn main() -> int { return missing }\n")
+    bad = subprocess.run([LYN, "verify", work, "--ai-json"],
+                         capture_output=True, text=True)
+    if bad.returncode == 0:
+        problems.append("directory verify accepted an invalid file")
+    try:
+        doc = json.loads(bad.stdout)
+        if doc.get("ok") or doc.get("errors", 0) == 0:
+            problems.append("directory verify failure JSON is not red: %r" % doc)
+    except json.JSONDecodeError:
+        problems.append("directory verify failure produced invalid JSON: %r" %
+                        bad.stdout[:300])
+
+    shutil.rmtree(work, ignore_errors=True)
+    return problems
+
+
 def main():
     only = sys.argv[1] if len(sys.argv) > 1 else None
     files = sorted(f for f in os.listdir(TESTDIR) if f.endswith(".lyn"))
@@ -126,6 +187,15 @@ def main():
         else:
             passed += 1
             print("ok   %s" % f)
+    directory_problems = verify_directory_regression()
+    if directory_problems:
+        failed += 1
+        print("FAIL directory verification")
+        for problem in directory_problems:
+            print("     - %s" % problem)
+    else:
+        passed += 1
+        print("ok   directory verification")
     print("\n%d passed, %d failed, %d total" % (passed, failed, passed + failed))
     return 1 if failed else 0
 

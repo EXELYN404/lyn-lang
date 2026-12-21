@@ -288,7 +288,7 @@ static int prove_function(Arena *a, FnDecl *fn, ProveOut *po, int ai) {
     return 0;
 }
 
-int prove_program(Arena *a, Program *p, int ai_json) {
+int prove_program_to(Arena *a, Program *p, int ai_json, FILE *out) {
     ProveOut po;
     memset(&po, 0, sizeof po);
     buf_init(&po.proofs);
@@ -298,8 +298,8 @@ int prove_program(Arena *a, Program *p, int ai_json) {
     for (int i = 0; i < p->nfns; i++)
         prove_function(a, p->fns[i], &po, ai_json);
     if (ai_json) {
-        printf("{\"ok\":%s,\"proofs\":[%s],\"counterexamples\":[%s],"
-               "\"z3\":%s}\n",
+        fprintf(out, "{\"ok\":%s,\"proofs\":[%s],\"counterexamples\":[%s],"
+                    "\"z3\":%s}\n",
                po.failures == 0 ? "true" : "false",
                po.proofs.data ? po.proofs.data : "",
                po.cex.data ? po.cex.data : "",
@@ -308,4 +308,8 @@ int prove_program(Arena *a, Program *p, int ai_json) {
     buf_free(&po.proofs);
     buf_free(&po.cex);
     return po.failures == 0 ? 0 : 3;
+}
+
+int prove_program(Arena *a, Program *p, int ai_json) {
+    return prove_program_to(a, p, ai_json, stdout);
 }

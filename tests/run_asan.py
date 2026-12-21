@@ -9,7 +9,8 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LYN = os.environ.get("LYN", os.path.join(ROOT, "lyn"))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
-from run_tests import parse_header, TESTDIR, SUPPORT  # noqa: E402
+from run_tests import (parse_header, TESTDIR, SUPPORT,  # noqa: E402
+                       verify_directory_regression)
 
 
 def main():
@@ -54,6 +55,15 @@ def main():
         else:
             passed += 1
             print("ok   %s" % f)
+    directory_problems = verify_directory_regression()
+    if directory_problems:
+        failed += 1
+        print("FAIL directory verification")
+        for problem in directory_problems:
+            print("     - %s" % problem)
+    else:
+        passed += 1
+        print("ok   directory verification")
     print("\nASAN: %d passed, %d failed" % (passed, failed))
     return 1 if failed else 0
 

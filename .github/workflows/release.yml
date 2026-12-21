@@ -121,39 +121,115 @@ jobs:
 
   package:
     needs: test
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            os: ubuntu-24.04
+            archive: lyn-linux-x86_64.tar.gz
+          - target: linux-aarch64
+            os: ubuntu-24.04-arm
+            archive: lyn-linux-aarch64.tar.gz
+          - target: darwin-arm64
+            os: macos-14
+            archive: lyn-darwin-arm64.tar.gz
+          - target: darwin-x86_64
+            os: macos-15-intel
+            archive: lyn-darwin-x86_64.tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build compiler
+        run: |
+          make -B lyn CFLAGS="-std=c11 -D_GNU_SOURCE -O2 -s -Wall -Wextra -Wno-unused-parameter"
+      - name: Stage release tree
+        env:
+          VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'dev' }}
+          TARGET: ${{ matrix.target }}
+          ARCHIVE: ${{ matrix.archive }}
+        run: |
+          set -eu
+          stage="lyn-$TARGET"
+          rm -rf "$stage"
+          mkdir -p "$stage/bin" "$stage/share/lyn"
+          install -m 0755 lyn "$stage/bin/lyn"
+          cp -R runtime "$stage/share/lyn/runtime"
+          cp -R std "$stage/share/lyn/std"
+          chmod -R a+rX "$stage/share/lyn/runtime" "$stage/share/lyn/std"
+          install -m 0644 SPEC.md "$stage/share/lyn/SPEC.md"
+          install -m 0644 LICENSE "$stage/LICENSE"
+          install -m 0755 install.sh "$stage/install.sh"
+          cp -R editors "$stage/editors"
+          cp -R assets "$stage/assets"
+          tar -czf "$ARCHIVE" "$stage"
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "$ARCHIVE" > "$ARCHIVE.sha256"
+          else
+            shasum -a 256 "$ARCHIVE" > "$ARCHIVE.sha256"
+          fi
+          VSIX=$(ls editors/vscode/lyn-lang-*.vsix 2>/dev/null | head -n 1)
+          test -n "$VSIX"
+          cp "$VSIX" "lyn-lang-${VERSION#v}.vsix"
+          test -x "$stage/bin/lyn"
+          tar -tzf "$ARCHIVE" | grep -q "$stage/bin/lyn"
+          tar -tzf "$ARCHIVE" | grep -q "$stage/share/lyn/runtime/"
+          tar -tzf "$ARCHIVE" | grep -q "$stage/share/lyn/std/"
+          tar -tzf "$ARCHIVE" | grep -q "$stage/share/lyn/SPEC.md"
+          tar -tzf "$ARCHIVE" | grep -q "$stage/LICENSE"
+      - name: Verify installed tree
+        env:
+          TARGET: ${{ matrix.target }}
+          ARCHIVE: ${{ matrix.archive }}
+        run: |
+          set -eu
+          stage="lyn-$TARGET"
+          cat > /tmp/lyn-release-smoke.lyn <<'EOF'
+          fn main() -> int { return 0 }
+          EOF
+          "$stage/bin/lyn" doctor
+          "$stage/bin/lyn" run /tmp/lyn-release-smoke.lyn
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: lyn-${{ matrix.target }}
+          path: |
+            ${{ matrix.archive }}
+            ${{ matrix.archive }}.sha256
+            lyn-lang-*.vsix
+          if-no-files-found: error
+
+  publish:
+    needs: package
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Toolchain
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential
-      - name: Build stripped compiler
-        run: make -B lyn CFLAGS="-std=c11 -D_GNU_SOURCE -O2 -s -Wall -Wextra -Wno-unused-parameter"
-      - name: Stage lyn-linux-x86_64
-        run: |
-          STAGE=lyn-linux-x86_64
-          rm -rf "$STAGE"
-          mkdir -p "$STAGE/bin"
-          install -m 0755 lyn "$STAGE/bin/lyn"
-          cp -R runtime "$STAGE/runtime"
-          cp -R std "$STAGE/std"
-          chmod -R a+rX "$STAGE/runtime" "$STAGE/std"
-          cp -R editors "$STAGE/editors"
-          mkdir -p "$STAGE/assets"
-          install -m 0644 assets/logo.svg "$STAGE/assets/logo.svg"
-          install -m 0755 install.sh "$STAGE/install.sh"
-          install -m 0644 SPEC.md "$STAGE/SPEC.md"
-          cp editors/vscode/lyn-lang-1.2.0.vsix .
-          tar -czf lyn-linux-x86_64.tar.gz "$STAGE"
-          sha256sum lyn-linux-x86_64.tar.gz > lyn-linux-x86_64.tar.gz.sha256
-      - name: Publish release
+      - name: Collect artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: List release files
+        run: find dist -maxdepth 1 -type f -printf '%f %s bytes\n' | sort
+      - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            lyn-linux-x86_64.tar.gz
-            lyn-linux-x86_64.tar.gz.sha256
-            lyn-lang-1.2.0.vsix
+            dist/*.tar.gz
+            dist/*.tar.gz.sha256
+            dist/*.vsix
           generate_release_notes: true
           fail_on_unmatched_files: true
+      - name: Retain latest two releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          ids=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '[.[] | select(.draft == false and .published_at != null) | {id: .id, published_at: .published_at}] | sort_by(.published_at) | reverse | .[2:] | .[].id')
+          for id in $ids; do
+            echo "deleting superseded release $id"
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/$id"
+          done

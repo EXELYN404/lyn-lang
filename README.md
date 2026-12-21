@@ -5,9 +5,9 @@
 <p align="center">
   <a href="https://github.com/Exelyn-Research/lyn-lang/releases/tag/v1.2.0"><img src="https://img.shields.io/badge/release-v1.2.0-0284C7?style=flat-square" alt="Release v1.2.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0F172A?style=flat-square" alt="License Apache-2.0"></a>
-  <img src="https://img.shields.io/badge/platform-Linux%20x86__64%20%7C%20WASI-0F172A?style=flat-square" alt="Platform Linux x86_64 and WASI">
+  <img src="https://img.shields.io/badge/platform-Linux%20x86__64%20%7C%20ARM64%20%7C%20macOS%20arm64%20%7C%20x86__64-0F172A?style=flat-square" alt="Platform Linux x86_64 and ARM64, macOS arm64 and x86_64">
   <img src="https://img.shields.io/badge/compiler-439%20KB-0F172A?style=flat-square" alt="Compiler 439 KB">
-  <img src="https://img.shields.io/badge/tests-51%2F51%20%C2%B7%20ASan%2041%2F41-22C55E?style=flat-square" alt="Tests passing">
+  <img src="https://img.shields.io/badge/tests-52%2F52%20%C2%B7%20ASan%2042%2F42-22C55E?style=flat-square" alt="Tests passing">
 </p>
 
 <p align="center">
@@ -38,13 +38,13 @@ The compiler is a single C11 executable. There is no LLVM dependency and no runt
 
 ### Install
 
-On Linux x86_64, install with one command:
+Install with one command on Linux x86_64, Linux ARM64, macOS Apple Silicon, or macOS Intel:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.2.0/install.sh | sh
 ```
 
-The script detects whether it is running from a checkout, an extracted release tarball, or a pipe. With no local files it downloads the latest release, installs `lyn` plus `runtime/`, `std/`, and `SPEC.md`, then runs `lyn doctor`. On macOS and non-x86_64 hosts it builds from source with the system C compiler.
+The script detects whether it is running from a checkout, an extracted release tarball, or a pipe. With no local files it selects the native prebuilt archive, verifies its `.sha256` with `sha256sum` on Linux or `shasum -a 256` on macOS, installs `lyn` plus `runtime/`, `std/`, `SPEC.md`, and editor support, then runs `lyn doctor`. Unsupported hosts and unavailable archives fall back to a local C11 build.
 
 From a checkout:
 
@@ -144,7 +144,7 @@ Runtime and stdlib resolution is global: `LYN_HOME` first, then `../share/lyn` r
 
 ### Update Lyn
 
-`lyn update` queries the latest GitHub release, compares it with the running version, verifies the release SHA-256, and replaces the active prefix atomically. `lyn upgrade` is an alias.
+`lyn update` queries the latest GitHub release, resolves the native archive for Linux x86_64, Linux ARM64, macOS Apple Silicon, or macOS Intel, verifies its SHA-256, and replaces the active prefix atomically. `lyn upgrade` is an alias.
 
 ```sh
 lyn update --check
@@ -211,6 +211,9 @@ Run the verifier directly:
 ```sh
 lyn verify src/main.lyn
 lyn verify src/main.lyn --ai-json
+lyn verify src/                 # recursively verify every .lyn file
+lyn verify src/ --ai-json
+lyn verify src/ --prove
 ```
 
 ---

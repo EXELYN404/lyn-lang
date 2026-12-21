@@ -476,6 +476,7 @@ int type_is_num(Type *t);
 char *gen_program(Arena *a, Program *p, Diags *d);
 char *gen_program_test(Arena *a, Program *p, Diags *d, int fuzz_iterations);
 int prove_program(Arena *a, Program *p, int ai_json);
+int prove_program_to(Arena *a, Program *p, int ai_json, FILE *out);
 
 /* ---------------------------------------------------------- integration -- */
 void load_local_imports(Arena *a, Diags *d, Program *p);

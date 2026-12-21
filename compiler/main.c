@@ -25,7 +25,7 @@ static void usage(void) {
     printf("  lyn build <file.lyn> [-o out] [--release] [--asan] [--ubsan] [--prove] [--test]\n");
     printf("                            [--target wasm32-wasi] [--emit-c out.c]\n");
     printf("  lyn test [path] [--fuzz N] [--asan] [--ai-json]\n");
-    printf("  lyn verify <file.lyn> [--ai-json] [--prove]\n");
+    printf("  lyn verify <file.lyn|dir> [--ai-json] [--prove]\n");
     printf("  lyn fmt <file.lyn> [--check]  deterministic formatter\n");
     printf("  lyn doc [--ai]                compact reference for humans and tooling\n");
     printf("  lyn doctor                    check LYN_HOME, compiler and sanitizers\n");
@@ -607,7 +607,9 @@ static int compile_file(const char *path, Compile *out, int want_code,
     return compile_file_mode(path, out, want_code, with_imports, 0, 0);
 }
 
-static int cmd_verify(const char *path, int ai_json, int prove) {
+static int cmd_verify(const char *path, int ai_json, int prove);
+
+static int cmd_verify_file(const char *path, int ai_json, int prove) {
     Compile c;
     int rc = compile_file(path, &c, 0, 1);
     if (ai_json) {
@@ -1138,7 +1140,7 @@ static int cmd_doc(int ai) {
     printf("           lyn build F -o B --release [--offline] [--target wasm32-wasi]\n");
     printf("           lyn build F --emit-c out.c  (inspect generated C99)\n");
     printf("           lyn build F --test [--fuzz N] | lyn test [path] [--fuzz N] [--asan]\n");
-    printf("           lyn verify F --ai-json [--prove] | lyn add URL[@tag] | lyn fetch\n");
+    printf("           lyn verify <F|dir> --ai-json [--prove] | lyn add URL[@tag] | lyn fetch\n");
     printf("           lyn update [--check] [--version TAG] | lyn upgrade\n");
     printf("           lyn fmt F | lyn doc --ai | lyn doctor | lyn lsp\n");
     printf("UPDATE     lyn update checks GitHub, verifies the release SHA-256, and\n");
@@ -1857,9 +1859,25 @@ static void expand_release_template(const char *tpl, const char *tag,
     }
 }
 
+static const char *release_asset(void) {
+    const char *override = getenv("LYN_RELEASE_ASSET");
+    if (override && *override) return override;
+#if defined(__APPLE__)
+# if defined(__aarch64__) || defined(__arm64__)
+    return "lyn-darwin-arm64.tar.gz";
+# else
+    return "lyn-darwin-x86_64.tar.gz";
+# endif
+#elif defined(__aarch64__) || defined(__arm64__)
+    return "lyn-linux-aarch64.tar.gz";
+#else
+    return "lyn-linux-x86_64.tar.gz";
+#endif
+}
+
 static void release_urls(const char *tag, char *archive, size_t acap,
                          char *checksum, size_t ccap) {
-    const char *asset = "lyn-linux-x86_64.tar.gz";
+    const char *asset = release_asset();
     const char *repo = getenv("LYN_REPO");
     const char *override = getenv("LYN_RELEASE_URL");
     const char *api = getenv("LYN_API_URL");
@@ -2070,8 +2088,9 @@ static int install_release(const char *tag, const char *prefix, const char *tmp)
     release_urls(tag, archive_url, sizeof archive_url,
                  checksum_url, sizeof checksum_url);
     char archive[PATH_MAX * 3], checksum[PATH_MAX * 4];
-    snprintf(archive, sizeof archive, "%s/lyn-linux-x86_64.tar.gz", tmp);
-    snprintf(checksum, sizeof checksum, "%s/lyn-linux-x86_64.tar.gz.sha256", tmp);
+    const char *asset = release_asset();
+    snprintf(archive, sizeof archive, "%s/%s", tmp, asset);
+    snprintf(checksum, sizeof checksum, "%s/%s.sha256", tmp, asset);
     printf("lyn: downloading %s\n", archive_url);
     if (download_file(archive_url, archive) != 0) {
         fprintf(stderr, "lyn: cannot download release archive\n");
@@ -2100,18 +2119,24 @@ static int install_release(const char *tag, const char *prefix, const char *tmp)
     }
     char src[PATH_MAX * 4];
     snprintf(src, sizeof src, "%s/runtime", root);
+    if (!is_dir(src))
+        snprintf(src, sizeof src, "%s/share/lyn/runtime", root);
     if (!is_dir(src)) {
         fprintf(stderr, "lyn: release archive has no runtime/\n");
         return -1;
     }
     char stdsrc[PATH_MAX * 4];
     snprintf(stdsrc, sizeof stdsrc, "%s/std", root);
+    if (!is_dir(stdsrc))
+        snprintf(stdsrc, sizeof stdsrc, "%s/share/lyn/std", root);
     if (!is_dir(stdsrc)) {
         fprintf(stderr, "lyn: release archive has no std/\n");
         return -1;
     }
     char spec[PATH_MAX * 4];
     snprintf(spec, sizeof spec, "%s/SPEC.md", root);
+    if (!is_file(spec))
+        snprintf(spec, sizeof spec, "%s/share/lyn/SPEC.md", root);
     if (!is_file(spec)) {
         fprintf(stderr, "lyn: release archive has no SPEC.md\n");
         return -1;
@@ -2139,6 +2164,8 @@ static int install_release(const char *tag, const char *prefix, const char *tmp)
     if (replace_dir(stdsrc, dst, stage_root) != 0) goto done;
     char editors[PATH_MAX * 4];
     snprintf(editors, sizeof editors, "%s/editors", root);
+    if (!is_dir(editors))
+        snprintf(editors, sizeof editors, "%s/share/lyn/editors", root);
     if (is_dir(editors)) {
         snprintf(dst, sizeof dst, "%s/editors", share);
         if (replace_dir(editors, dst, stage_root) != 0) goto done;
@@ -2250,6 +2277,121 @@ static int collect_lyn_files(const char *path, StrList *out) {
     }
     closedir(d);
     return 0;
+}
+
+static char *capture_verify_json(Diags *d, const char *path, size_t *out_len) {
+    FILE *f = tmpfile();
+    if (!f) return NULL;
+    diags_print_json(d, path, f);
+    if (fflush(f) != 0 || fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        return NULL;
+    }
+    long n = ftell(f);
+    if (n < 0 || fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        return NULL;
+    }
+    char *buf = (char *)malloc((size_t)n + 1);
+    if (!buf) {
+        fclose(f);
+        return NULL;
+    }
+    size_t got = fread(buf, 1, (size_t)n, f);
+    fclose(f);
+    buf[got] = 0;
+    if (out_len) *out_len = got;
+    return buf;
+}
+
+static void free_verify_docs(char **docs, size_t *lens, int n) {
+    for (int i = 0; i < n; i++) free(docs[i]);
+    free(docs);
+    free(lens);
+}
+
+static int cmd_verify_dir(const char *path, int ai_json, int prove) {
+    StrList files;
+    memset(&files, 0, sizeof files);
+    if (collect_lyn_files(path, &files) != 0 || files.n == 0) {
+        fprintf(stderr, "lyn: no .lyn files found under %s\n", path);
+        free(files.items);
+        if (ai_json) {
+            printf("{\n  \"tool\": \"lyn\",\n  \"version\": \"%s\",\n"
+                   "  \"files\": [],\n  \"ok\": false\n}\n", LYN_VERSION);
+        }
+        return 1;
+    }
+
+    char **docs = NULL;
+    size_t *lens = NULL;
+    if (ai_json) {
+        docs = (char **)calloc((size_t)files.n, sizeof(char *));
+        lens = (size_t *)calloc((size_t)files.n, sizeof(size_t));
+        if (!docs || !lens) {
+            free(docs);
+            free(lens);
+            free(files.items);
+            fprintf(stderr, "lyn: out of memory\n");
+            return 1;
+        }
+    }
+
+    int failures = 0;
+    int total_errors = 0;
+    int total_warnings = 0;
+    for (int i = 0; i < files.n; i++) {
+        Compile c;
+        int rc = compile_file(files.items[i], &c, 0, 1);
+        if (ai_json) {
+            docs[i] = capture_verify_json(&c.diags, files.items[i], &lens[i]);
+        } else {
+            printf("== %s ==\n", files.items[i]);
+            diags_print_human(&c.diags, files.items[i]);
+        }
+        total_errors += c.diags.errors;
+        total_warnings += c.diags.warnings;
+        if (rc == 0 && prove) {
+            if (ai_json) {
+                FILE *sink = tmpfile();
+                int prc = prove_program_to(&c.arena, c.prog, 1, sink ? sink : stdout);
+                if (sink) fclose(sink);
+                if (prc != 0) rc = prc;
+            } else {
+                int prc = prove_program(&c.arena, c.prog, 0);
+                if (prc != 0) rc = prc;
+            }
+        }
+        if (rc != 0) failures++;
+        arena_free(&c.arena);
+    }
+
+    if (ai_json) {
+        printf("{\n  \"tool\": \"lyn\",\n  \"version\": \"%s\",\n"
+               "  \"files\": [\n", LYN_VERSION);
+        for (int i = 0; i < files.n; i++) {
+            if (i) printf(",\n");
+            printf("    ");
+            if (docs[i]) fwrite(docs[i], 1, lens[i], stdout);
+            else printf("{\"ok\":false,\"errors\":1,\"diagnostics\":[]}");
+        }
+        printf("\n  ],\n  \"errors\": %d,\n  \"warnings\": %d,\n  \"ok\": %s\n}\n",
+               total_errors, total_warnings, failures == 0 ? "true" : "false");
+        free_verify_docs(docs, lens, files.n);
+    } else {
+        printf("lyn: verified %d file(s) under %s — %d error(s), %d warning(s)\n",
+               files.n, path, total_errors, total_warnings);
+    }
+    for (int i = 0; i < files.n; i++) free(files.items[i]);
+    free(files.items);
+    return failures == 0 ? 0 : 1;
+}
+
+static int cmd_verify(const char *path, int ai_json, int prove) {
+    struct stat st;
+    if (stat(path, &st) == 0 && S_ISDIR(st.st_mode))
+        return cmd_verify_dir(path, ai_json, prove);
+    return cmd_verify_file(path, ai_json, prove);
 }
 
 static int cmd_test(const char *path, int fuzz, int asan) {
