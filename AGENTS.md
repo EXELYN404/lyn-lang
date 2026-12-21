@@ -2,7 +2,7 @@
 
 ## Identity
 
-- Author and Committer: `Exelyn-Research <gegenasrul@gmail.com>`.
+- Author and Committer: `EXELYN404 <EXELYN404@users.noreply.github.com>`.
 - Every commit must use this identity. Do not override it per commit.
 - Do not add `Co-authored-by` trailers.
 - Do not mention automated coding tools, execution frameworks, or assistant runtimes in commits, comments, issues, pull requests, or documentation.
