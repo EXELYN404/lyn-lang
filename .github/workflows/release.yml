@@ -133,7 +133,7 @@ jobs:
             os: ubuntu-24.04-arm
             archive: lyn-linux-aarch64.tar.gz
           - target: darwin-arm64
-            os: macos-14
+            os: macos-15
             archive: lyn-darwin-arm64.tar.gz
           - target: darwin-x86_64
             os: macos-15-intel
