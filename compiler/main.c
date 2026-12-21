@@ -712,7 +712,11 @@ static int cmd_build_mode(const char *path, const char *outpath, int release,
     const char *san = asan && ubsan ? "-fsanitize=address,undefined -g "
                       : asan ? "-fsanitize=address -g "
                       : ubsan ? "-fsanitize=undefined -g " : "";
+#if defined(__APPLE__)
+    const char *curl_libs = curl_available() ? " -lcurl" : "";
+#else
     const char *curl_libs = curl_available() ? " -lcurl -lssl -lcrypto" : "";
+#endif
     Buf ffi_libs;
     buf_init(&ffi_libs);
     for (int i = 0; i < c.prog->nlinks; i++) {
