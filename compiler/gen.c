@@ -2238,8 +2238,8 @@ static void gen_stmt(G *g, Stmt *s) {
             sc->loop_id = id;
             for (int i = 0; i < s->then_s->nstmts; i++)
                 gen_stmt(g, s->then_s->stmts[i]);
-            estmt(g, "__cont%d: LYN_UNUSED;", id);
             gen_cleanup(g, g->scope, sc->parent);
+            estmt(g, "__cont%d: LYN_UNUSED;", id);
             gscope_pop(g);
             g->indent--;
             estmt(g, "}");
@@ -2263,8 +2263,8 @@ static void gen_stmt(G *g, Stmt *s) {
                 sc->loop_id = id;
                 for (int i = 0; i < s->then_s->nstmts; i++)
                     gen_stmt(g, s->then_s->stmts[i]);
-                estmt(g, "__cont%d: LYN_UNUSED;", id);
                 gen_cleanup(g, g->scope, sc->parent);
+                estmt(g, "__cont%d: LYN_UNUSED;", id);
                 gscope_pop(g);
                 g->indent--;
                 estmt(g, "}");
@@ -2294,8 +2294,8 @@ static void gen_stmt(G *g, Stmt *s) {
                 gscope_declare(g, cn, elem, is_ref(elem));
                 for (int i = 0; i < s->then_s->nstmts; i++)
                     gen_stmt(g, s->then_s->stmts[i]);
-                estmt(g, "__cont%d: LYN_UNUSED;", id);
                 gen_cleanup(g, g->scope, sc->parent);
+                estmt(g, "__cont%d: LYN_UNUSED;", id);
                 gscope_pop(g);
                 g->indent--;
                 estmt(g, "}");
@@ -2486,7 +2486,7 @@ static void gen_stmt(G *g, Stmt *s) {
         case ST_CONTINUE: {
             GScope *loop = current_loop(g);
             if (loop) {
-                gen_cleanup(g, g->scope, loop);
+                gen_cleanup(g, g->scope, loop->parent);
                 estmt(g, "goto __cont%d;", loop->loop_id);
             }
             break;

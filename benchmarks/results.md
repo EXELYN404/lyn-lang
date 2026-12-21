@@ -1,6 +1,6 @@
 # Lyn empirical benchmarks
 
-Generated: 2026-12-21T06:53:22Z
+Generated: 2026-12-21T07:17:58Z
 
 - CPU: AMD EPYC 9B14 (4 cores)
 - Lyn: lyn 1.3.0 (C11, ARC, contract-verified)
@@ -12,22 +12,22 @@ Generated: 2026-12-21T06:53:22Z
 
 | Language | Compile ms | Peak compile RSS MB | Binary KB | fib(32) ms | HTTP req/s | HTTP p99 ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Lyn | 130 | 27 | 111 | 10 | 25041.1 | 0.927 |
-| C (gcc -O2) | 66 | 26 | 16 | 4 | 31398.0 | 1.681 |
-| C++ (g++ -O2) | 82 | 28 | 16 | 4 | 30945.6 | 2.195 |
+| Lyn | 146 | 27 | 111 | 10 | 25184.9 | 0.872 |
+| C (gcc -O2) | 63 | 26 | 16 | 4 | 31050.5 | 2.028 |
+| C++ (g++ -O2) | 78 | 28 | 16 | 4 | 31382.0 | 2.115 |
 
 ## Six-language comparison
 
 | Language | Host status | Compile ms | Binary KB | HTTP req/s | p99 ms | Memory/backend | Contracts |
 | --- | --- | ---: | ---: | ---: | ---: | --- | --- |
-| **Lyn** | measured | 130 | 111 | 25041.1 | 0.927 | ARC + C99 | requires / ensures / invariant / old |
+| **Lyn** | measured | 146 | 111 | 25184.9 | 0.872 | ARC + C99 | requires / ensures / invariant / old |
 | **Rust** | rustc/cargo absent | n/a | 300-2000 baseline | n/a | n/a | borrow checker + LLVM | external crates/macros |
 | **Go** | go absent | n/a | 2000-8000 baseline | n/a | n/a | tracing GC + native backend | none |
-| **C++20** | measured | 82 | 16 | 30945.6 | 2.195 | RAII/manual + GCC/LLVM | none until C++26 |
+| **C++20** | measured | 78 | 16 | 31382.0 | 2.115 | RAII/manual + GCC/LLVM | none until C++26 |
 | **Zig** | zig absent | n/a | 100-1000 baseline | n/a | n/a | explicit allocators + LLVM | none |
 | **Anthropic Rattle** | research preview absent | n/a | research artifact | n/a | n/a | AnTT dependent types -> x86 | dependent-type proofs |
 
-HTTP server build: Lyn 118ms/111KB, C 59ms/16KB, C++ 473ms/18KB.
+HTTP server build: Lyn 105ms/111KB, C 58ms/16KB, C++ 474ms/18KB.
 
 ## Cited baselines (not measured here)
 

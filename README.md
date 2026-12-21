@@ -490,17 +490,17 @@ Generated C carries `#line` directives by default, so sanitizer and compiler dia
 Lyn 1.3.0 is measured on a release build with `cc -O2` on a 4-core x86_64 Linux host. The harness is reproducible with `./benchmarks/run_benchmarks.sh`; raw results live in `benchmarks/results.md`.
 
 <p align="center">
-  <img src="assets/metrics.svg" alt="Lyn v1.3.0 measured profile: 130 ms compile, 27 MB peak RSS, 111 KB CLI binary, 25,041 req/s at 0.927 ms p99" width="100%">
+  <img src="assets/metrics.svg" alt="Lyn v1.3.0 measured profile: 146 ms compile, 27 MB peak RSS, 111 KB CLI binary, 25,185 req/s at 0.872 ms p99" width="100%">
 </p>
 
 | Lyn v1.3.0, release build | Measured |
 | --- | ---: |
-| Compile, recursive `fib(32)` | **130 ms** |
+| Compile, recursive `fib(32)` | **146 ms** |
 | Peak compile RSS | **27 MB** |
 | CLI binary, `-O2 -s` | **111 KB** |
 | Full SaaS binary, SPA + contracts | **199 KB** |
-| HTTP throughput, 5,000 keep-alive requests | **25,041 req/s** |
-| HTTP p99 latency | **0.927 ms** |
+| HTTP throughput, 5,000 keep-alive requests | **25,185 req/s** |
+| HTTP p99 latency | **0.872 ms** |
 | Endurance soak | **148,393 requests at 2.04 MB flat RSS** |
 | Full SaaS build | **0.57 s** |
 | Compiler binary, `-O2 -s` | **459 KB** |
@@ -529,10 +529,10 @@ numbers produced by this harness.
 
 | Language | Host status | Compile | Binary | HTTP req/s | p99 | Contracts |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| **Lyn** | measured | **130 ms** | **111 KB** | **25,041** | **0.927 ms** | `requires` / `ensures` / `invariant` / `old` |
+| **Lyn** | measured | **146 ms** | **111 KB** | **25,185** | **0.872 ms** | `requires` / `ensures` / `invariant` / `old` |
 | **Rust** | toolchain absent | baseline: slower than C | 300 KB–2 MB typical | baseline: LLVM-class | baseline: low | external crates/macros |
 | **Go** | toolchain absent | baseline: fast | 2–8 MB static | baseline: GC runtime | baseline: low ms | none |
-| **C++20** | measured (g++) | **82 ms** | **16 KB** | **30,946** | **2.195 ms** | none until C++26 |
+| **C++20** | measured (g++) | **78 ms** | **16 KB** | **31,382** | **2.115 ms** | none until C++26 |
 | **Zig** | toolchain absent | baseline: fast | 100 KB–1 MB typical | baseline: native | baseline: low | none |
 | **Anthropic Rattle** | research preview absent | research toolchain | research artifact | not packaged | not packaged | dependent-type / AnTT proofs |
 

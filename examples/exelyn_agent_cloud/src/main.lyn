@@ -222,7 +222,7 @@ footer{border-top:1px solid rgba(255,255,255,.06);padding:34px 0 60px;color:var(
         <div><b>0.57 s</b>SaaS release build</div>
         <div><b>199 KB</b>native SaaS binary</div>
         <div><b>0</b>ASan leaks</div>
-        <div><b>25.0k</b>HTTP req/s, keep-alive</div>
+        <div><b>25.2k</b>HTTP req/s, keep-alive</div>
       </div>
     </div>
     <div class="glass terminal">
@@ -308,8 +308,8 @@ footer{border-top:1px solid rgba(255,255,255,.06);padding:34px 0 60px;color:var(
           </tr>
           <tr style="border-top:1px solid rgba(255,255,255,.06)">
             <td style="padding:11px 8px;color:#8C8C8C">THIS HOST</td>
-            <td style="color:var(--ok)">130 ms · 111 KB · 25.0k req/s</td><td>not installed</td><td>not installed</td>
-            <td>82 ms · 16 KB · 30.9k req/s</td><td>not installed</td><td>research preview</td>
+            <td style="color:var(--ok)">146 ms · 111 KB · 25.2k req/s</td><td>not installed</td><td>not installed</td>
+            <td>78 ms · 16 KB · 31.4k req/s</td><td>not installed</td><td>research preview</td>
           </tr>
           <tr style="border-top:1px solid rgba(255,255,255,.06)">
             <td style="padding:11px 8px;color:#8C8C8C">FOOTPRINT</td>
@@ -318,17 +318,17 @@ footer{border-top:1px solid rgba(255,255,255,.06);padding:34px 0 60px;color:var(
           </tr>
         </tbody>
       </table>
-      <p class="sub" style="margin:18px 0 0;font-size:12.5px">Measured on this host: Lyn 130 ms / 111 KB / 25,041 req/s at 0.927 ms p99 ·
-      C 66 ms / 16 KB / 31,398 req/s · C++ 82 ms / 16 KB / 30,946 req/s. Rust, Go, Zig and Rattle columns
+      <p class="sub" style="margin:18px 0 0;font-size:12.5px">Measured on this host: Lyn 146 ms / 111 KB / 25,185 req/s at 0.872 ms p99 ·
+      C 63 ms / 16 KB / 31,050 req/s · C++ 78 ms / 16 KB / 31,382 req/s. Rust, Go, Zig and Rattle columns
       describe compiler and runtime architecture plus typical deployment profiles; they are not presented as
       measurements from this machine.</p>
     </div>
     <div class="glass" style="padding:30px;margin-top:18px">
       <div class="rows">
-        <div class="row"><span class="nm">Compile, minimal CLI</span><div class="bar"><i style="width:90%"></i></div><span class="v">130 ms</span></div>
+        <div class="row"><span class="nm">Compile, minimal CLI</span><div class="bar"><i style="width:90%"></i></div><span class="v">146 ms</span></div>
         <div class="row"><span class="nm">Peak compiler RSS</span><div class="bar"><i style="width:42%"></i></div><span class="v">27 MB</span></div>
         <div class="row" style="margin-top:8px"><span class="nm">Minimal CLI binary</span><div class="bar"><i style="width:72%"></i></div><span class="v">111 KB</span></div>
-        <div class="row"><span class="nm">HTTP throughput</span><div class="bar"><i style="width:88%"></i></div><span class="v">25,041 req/s</span></div>
+        <div class="row"><span class="nm">HTTP throughput</span><div class="bar"><i style="width:88%"></i></div><span class="v">25,185 req/s</span></div>
         <div class="row" style="margin-top:8px"><span class="nm">SaaS build</span><div class="bar"><i style="width:7%"></i></div><span class="v">0.57 s</span></div>
         <div class="row"><span class="nm">SaaS binary</span><div class="bar"><i style="width:17%"></i></div><span class="v">199 KB</span></div>
       </div>

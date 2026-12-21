@@ -1,0 +1,37 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: alpha!|gamma!
+// STDOUT: 3
+import std.io
+
+fn keep(xs: List<str>) -> List<str> {
+    let mut out: List<str> = []
+    for s in xs {
+        if s == "skip" {
+            continue
+        }
+        let marked = s + "!"
+        out.push(marked)
+    }
+    return out
+}
+
+fn count_positive(xs: List<int>) -> int {
+    let mut n = 0
+    let mut i = 0
+    while i < len(xs) {
+        let v = xs[i]
+        i = i + 1
+        if v <= 0 {
+            continue
+        }
+        n = n + 1
+    }
+    return n
+}
+
+fn main() -> int {
+    io.println(join(keep(["alpha", "skip", "gamma"]), "|"))
+    io.println(count_positive([1, -2, 3, 0, 2]))
+    return 0
+}

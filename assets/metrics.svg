@@ -18,7 +18,7 @@
     <g transform="translate(40 96)">
       <rect width="265" height="118" rx="14" fill="#0B1220" stroke="#1E293B"/>
       <text x="20" y="35" fill="#64748B" font-size="11" font-weight="600" letter-spacing="2">COMPILE</text>
-      <text x="20" y="78" fill="#F8FAFC" font-size="38" font-weight="700">130</text>
+      <text x="20" y="78" fill="#F8FAFC" font-size="38" font-weight="700">146</text>
       <text x="72" y="78" fill="#94A3B8" font-size="15" font-weight="500">ms</text>
       <rect x="20" y="94" width="225" height="4" rx="2" fill="#1E293B"/>
       <rect x="20" y="94" width="114" height="4" rx="2" fill="url(#metric-accent)"/>
@@ -45,7 +45,7 @@
     <g transform="translate(895 96)">
       <rect width="265" height="118" rx="14" fill="#0B1220" stroke="#1E293B"/>
       <text x="20" y="35" fill="#64748B" font-size="11" font-weight="600" letter-spacing="2">HTTP THROUGHPUT</text>
-      <text x="20" y="78" fill="#F8FAFC" font-size="32" font-weight="700">25,041</text>
+      <text x="20" y="78" fill="#F8FAFC" font-size="32" font-weight="700">25,185</text>
       <text x="152" y="78" fill="#94A3B8" font-size="13" font-weight="500">req/s</text>
       <rect x="20" y="94" width="225" height="4" rx="2" fill="#1E293B"/>
       <rect x="20" y="94" width="188" height="4" rx="2" fill="url(#metric-accent)"/>
@@ -53,6 +53,6 @@
   </g>
 
   <g font-family="Inter, 'Helvetica Neue', Arial, sans-serif">
-    <text x="1160" y="232" text-anchor="end" fill="#475569" font-size="11">p99 0.927 ms · 199 KB SaaS · 148,393-request soak at 2.04 MB flat RSS</text>
+    <text x="1160" y="232" text-anchor="end" fill="#475569" font-size="11">p99 0.872 ms · 199 KB SaaS · 148,393-request soak at 2.04 MB flat RSS</text>
   </g>
 </svg>
