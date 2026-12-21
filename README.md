@@ -12,6 +12,7 @@
 
 <p align="center">
   <a href="#quickstart">Quickstart</a> ·
+  <a href="#ecosystem">Ecosystem</a> ·
   <a href="#update-lyn">Update</a> ·
   <a href="#contracts">Contracts</a> ·
   <a href="docs/contract-card.md">Contract Card</a> ·
@@ -156,6 +157,16 @@ lyn upgrade
 The active prefix comes from the running binary: `/usr/local/bin/lyn` maps to `/usr/local`, and `~/.local/bin/lyn` maps to `~/.local`. Set `LYN_PREFIX` for a custom install. `LYN_API_URL` and `LYN_RELEASE_URL` point the check and download at a mirror or test server; `LYN_REPO` changes the repository slug.
 
 ---
+
+## Ecosystem
+
+Three official repositories extend Lyn into agent tooling, persistent data, and WebAssembly deployment:
+
+| Repository | Scope |
+| --- | --- |
+| [`Exelyn-Research/lyn-mcp`](https://github.com/Exelyn-Research/lyn-mcp) | Contract-verified Model Context Protocol (MCP) server SDK and starter. |
+| [`Exelyn-Research/lyn-supabase`](https://github.com/Exelyn-Research/lyn-supabase) | Contract-verified Supabase Auth, PostgREST, and Storage client. |
+| [`Exelyn-Research/lyn-vercel-starter`](https://github.com/Exelyn-Research/lyn-vercel-starter) | One-click Vercel WebAssembly (`wasm32-wasi`) + Supabase starter template. |
 
 ## Contracts
 
