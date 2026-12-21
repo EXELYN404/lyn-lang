@@ -7,7 +7,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0F172A?style=flat-square" alt="License Apache-2.0"></a>
   <img src="https://img.shields.io/badge/platform-Linux%20x86__64%20%7C%20ARM64%20%7C%20macOS%20arm64%20%7C%20x86__64-0F172A?style=flat-square" alt="Platform Linux x86_64 and ARM64, macOS arm64 and x86_64">
   <img src="https://img.shields.io/badge/compiler-459%20KB-0F172A?style=flat-square" alt="Compiler 459 KB">
-  <img src="https://img.shields.io/badge/tests-57%2F57%20%C2%B7%20ASan%2047%2F47-22C55E?style=flat-square" alt="Tests passing">
+  <img src="https://img.shields.io/badge/tests-58%2F58%20%C2%B7%20ASan%2048%2F48-22C55E?style=flat-square" alt="Tests passing">
 </p>
 
 <p align="center">
