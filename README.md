@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="Lyn — Compiled Systems Language" width="100%">
+  <img src="assets/banner.svg" alt="Lyn — Compiled Systems Language with native contracts" width="100%">
 </p>
 
 <p align="center">
