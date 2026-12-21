@@ -1,0 +1,15 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: 9.0
+// STDOUT: 42
+// STDOUT: true
+import std.io
+@cimport("math.h")
+@cimport("stdlib.h")
+
+fn main() -> int {
+    io.println(sqrt(81.0))
+    io.println(atoi("42"))
+    io.println(M_PI > 3.14)
+    return 0
+}

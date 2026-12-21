@@ -10,7 +10,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LYN = os.environ.get("LYN", os.path.join(ROOT, "lyn"))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 from run_tests import (parse_header, TESTDIR, SUPPORT,  # noqa: E402
-                       verify_directory_regression)
+                       verify_directory_regression, release_features_regression)
 
 
 def main():
@@ -64,6 +64,15 @@ def main():
     else:
         passed += 1
         print("ok   directory verification")
+    feature_problems = release_features_regression()
+    if feature_problems:
+        failed += 1
+        print("FAIL release features")
+        for problem in feature_problems:
+            print("     - %s" % problem)
+    else:
+        passed += 1
+        print("ok   release features")
     print("\nASAN: %d passed, %d failed" % (passed, failed))
     return 1 if failed else 0
 

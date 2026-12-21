@@ -2,7 +2,7 @@
   <img src="assets/logo.svg" width="48" height="48" alt="Lyn">
 </p>
 
-# Lyn Language Specification — v1.2.0
+# Lyn Language Specification — v1.3.0
 
 **Exelyn-Research** · file extension `.lyn` · CLI binary `lyn`
 
@@ -28,7 +28,7 @@ Design priorities, in order:
 | --- | --- |
 | `lyn init <project>` | Creates `<project>/lyn.toml` and `<project>/src/main.lyn` |
 | `lyn run <file.lyn> [--target wasm32-wasi] [-- args]` | Compiles and executes; WASI runs through `wasmtime` or Node |
-| `lyn build <file.lyn> [-o out] [--release] [--target wasm32-wasi] [--emit-c out.c]` | Emits a native binary (`--release` = `-O2 -s`, stripped) or a WASI module; `--emit-c` writes generated C99 |
+| `lyn build <file.lyn> [-o out] [--release] [--static] [--target native|wasm32-wasi|windows-x86_64] [--emit-c out.c] [--no-line-directives]` | Emits a native binary, static binary, WASI module, or Windows C99; `--emit-c` writes generated C with `#line` source maps |
 | `lyn verify <file.lyn> [--ai-json]` | Type + contract verification only; no code generation |
 | `lyn fmt <file.lyn> [--check]` | Deterministic canonical formatting |
 | `lyn doc [--ai]` | Compact language and standard-library reference |
@@ -52,7 +52,7 @@ test servers. `lyn update --check` never writes files, and
 
 ```json
 {
-  "tool": "lyn", "version": "1.2.0", "file": "src/main.lyn",
+  "tool": "lyn", "version": "1.3.0", "file": "src/main.lyn",
   "ok": false, "errors": 1, "warnings": 0,
   "diagnostics": [
     {
@@ -118,6 +118,8 @@ lyn: contract violation: requires `amount > 0` in fn transfer_credits (src/main.
 | `ptr` | opaque C pointer (`void *`) |
 | `null` | null literal and null pointer type |
 | `Name` | user struct |
+| `dyn Trait` | ARC-managed trait object with a vtable |
+| `T` in `fn<T: Trait>` | bounded generic resolved statically |
 
 `int` widens to `float` implicitly in arithmetic and calls. `cstr` converts
 implicitly to `str` when passed to a Lyn function. No other implicit conversions
@@ -131,6 +133,7 @@ should reject it where a non-null pointer is required.
 ```lyn
 import std.io
 import std.net.http
+@cimport("math.h")             // binds sqrt/pow/M_PI and common libc helpers
 
 const MAX_QUOTA: int = 100_000
 
@@ -139,6 +142,20 @@ struct ApiKey {
     quota: int = 1000          // default value
     invariant quota >= 0       // checked on construction and on field mutation
 }
+
+trait Storage {
+    fn get(self, key: str) -> str requires key != ""
+}
+
+impl Storage for FileStore {
+    fn get(self, key: str) -> str { return self.root + key }
+}
+
+fn load<T: Storage>(store: T, key: str) -> str {
+    return store.get(key)
+}
+
+let backend: dyn Storage = FileStore { root: "/data/" }
 
 fn transfer_credits(balance: int, amount: int) -> Result<int>
     requires amount > 0
@@ -149,6 +166,11 @@ fn transfer_credits(balance: int, amount: int) -> Result<int>
 }
 ```
 
+* `trait` declares method signatures; `impl Trait for Type` supplies them.
+  Trait contracts are inherited by implementations. `dyn Trait` and bounded
+  generics dispatch through an ARC-managed vtable.
+* `@cimport("header.h")` includes a C header and binds its common functions and
+  numeric constants without hand-written `extern` declarations.
 * `requires` — precondition, evaluated on entry.
 * `ensures` — postcondition, evaluated before every `return`; `result` binds the
   returned value, and `old(expr)` re-reads a parameter or module global as it was

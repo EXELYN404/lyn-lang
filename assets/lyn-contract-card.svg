@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="2400" height="1256" viewBox="0 0 2400 1256" role="img" aria-labelledby="title desc">
-  <title id="title">Lyn v1.2.0 — Contracts and Evidence Verification</title>
+  <title id="title">Lyn v1.3.0 — Contracts and Evidence Verification</title>
   <desc id="desc">Dual-pane Lyn source and terminal verification card for the Exelyn deterministic agent kernel.</desc>
   <defs>
     <style>
@@ -41,12 +41,12 @@
   </g>
 
   <text x="184" y="94" class="sans white" font-size="23" font-weight="bold" letter-spacing="5.2">EXELYN RESEARCH</text>
-  <text x="184" y="124" class="mono muted" font-size="13" letter-spacing="2.1">LYN v1.2.0 / CONTRACT VERIFICATION</text>
+  <text x="184" y="124" class="mono muted" font-size="13" letter-spacing="2.1">LYN v1.3.0 / CONTRACT VERIFICATION</text>
 
   <text x="2304" y="92" text-anchor="end" class="mono zinc label">SOURCE + AUDIT</text>
   <text x="2304" y="120" text-anchor="end" class="mono muted" font-size="13" letter-spacing="1.4">2026-12-20</text>
 
-  <text x="96" y="222" class="sans white" font-size="54" font-weight="bold" letter-spacing="0.4">LYN v1.2.0 — CONTRACTS THAT EXECUTE</text>
+  <text x="96" y="222" class="sans white" font-size="54" font-weight="bold" letter-spacing="0.4">LYN v1.3.0 — CONTRACTS THAT EXECUTE</text>
   <text x="96" y="276" class="mono muted" font-size="14" letter-spacing="1.6">SOURCE: policy_gate.lyn   ·   RUNTIME: dist/exelyn-kernel   ·   LEDGER: SHA-256 WAL</text>
   <text x="96" y="332" class="sans zinc" font-size="24">Invariants, preconditions, postconditions, and a fail-closed evidence gate.</text>
 
@@ -136,7 +136,7 @@
       <text x="1262" y="460"><tspan class="muted">$</tspan> <tspan class="white">lyn verify --ai-json</tspan></text>
       <text x="1262" y="484" class="zinc">{</text>
       <text x="1262" y="508"><tspan class="muted">  "tool"</tspan><tspan class="punc">:</tspan> <tspan class="str">"lyn"</tspan><tspan class="punc">,</tspan></text>
-      <text x="1262" y="532"><tspan class="muted">  "version"</tspan><tspan class="punc">:</tspan> <tspan class="str">"1.2.0"</tspan><tspan class="punc">,</tspan></text>
+      <text x="1262" y="532"><tspan class="muted">  "version"</tspan><tspan class="punc">:</tspan> <tspan class="str">"1.3.0"</tspan><tspan class="punc">,</tspan></text>
       <text x="1262" y="556"><tspan class="muted">  "ok"</tspan><tspan class="punc">:</tspan> <tspan class="kw">true</tspan><tspan class="punc">,</tspan></text>
       <text x="1262" y="580"><tspan class="muted">  "errors"</tspan><tspan class="punc">:</tspan> <tspan class="num">0</tspan><tspan class="punc">,</tspan></text>
       <text x="1262" y="604"><tspan class="muted">  "warnings"</tspan><tspan class="punc">:</tspan> <tspan class="num">0</tspan><tspan class="punc">,</tspan></text>

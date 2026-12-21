@@ -53,7 +53,7 @@ def main():
         init = recv(proc)
         assert init["id"] == 1
         assert init["result"]["capabilities"]["hoverProvider"] is True
-        assert init["result"]["serverInfo"]["version"] == "1.2.0"
+        assert init["result"]["serverInfo"]["version"] == "1.3.0"
         send(proc, {"jsonrpc": "2.0", "method": "initialized", "params": {}})
         send(proc, {"jsonrpc": "2.0", "method": "textDocument/didOpen",
                     "params": {"textDocument": {"uri": URI, "languageId": "lyn",

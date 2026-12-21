@@ -19,9 +19,9 @@ contexts:
       push: string
     - match: '\b(0x[0-9A-Fa-f_]+|0b[01_]+|[0-9][0-9_]*(\.[0-9_]+)?([eE][+-]?[0-9_]+)?)\b'
       scope: constant.numeric.lyn
-    - match: '@link\b'
+    - match: '@(link|cimport)\b'
       scope: entity.name.function.decorator.lyn
-    - match: '\b(fn|let|mut|struct|const|import|extern|as)\b'
+    - match: '\b(fn|let|mut|struct|trait|impl|const|import|extern|as|dyn)\b'
       scope: keyword.declaration.lyn
     - match: '\b(if|else|while|for|in|match|return|break|continue)\b'
       scope: keyword.control.lyn

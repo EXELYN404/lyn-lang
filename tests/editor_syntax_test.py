@@ -67,14 +67,14 @@ def validate_static():
     with open(os.path.join(ROOT, "editors/nano/lyn.nanorc"), encoding="utf-8") as f:
         nano = f.read()
     for token in ('syntax "lyn"', "requires", "ensures", "invariant", "old",
-                  "cstr", "null", "@link"):
+                  "cstr", "null", "@link", "cimport", "trait", "impl"):
         if token not in nano:
             return fail("nano syntax is missing %s" % token)
 
     with open(os.path.join(ROOT, "editors/vim/syntax/lyn.vim"), encoding="utf-8") as f:
         vim = f.read()
     for token in ("lynContract", "requires", "ensures", "invariant", "lynString",
-                  "cstr", "null", "lynDecorator"):
+                  "cstr", "null", "lynDecorator", "trait", "impl", "dyn"):
         if token not in vim:
             return fail("Vim syntax is missing %s" % token)
     with open(os.path.join(ROOT, "editors/vim/ftdetect/lyn.vim"), encoding="utf-8") as f:
@@ -169,8 +169,8 @@ def run_installer():
 
         version = subprocess.run([os.path.join(prefix, "bin/lyn"), "version"],
                                  capture_output=True, text=True, timeout=30)
-        if "1.2.0" not in version.stdout:
-            return fail("installed compiler version is not 1.2.0")
+        if "1.3.0" not in version.stdout:
+            return fail("installed compiler version is not 1.3.0")
 
     return True
 

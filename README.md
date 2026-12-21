@@ -3,11 +3,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Exelyn-Research/lyn-lang/releases/tag/v1.2.0"><img src="https://img.shields.io/badge/release-v1.2.0-0284C7?style=flat-square" alt="Release v1.2.0"></a>
+  <a href="https://github.com/Exelyn-Research/lyn-lang/releases/tag/v1.3.0"><img src="https://img.shields.io/badge/release-v1.3.0-0284C7?style=flat-square" alt="Release v1.3.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0F172A?style=flat-square" alt="License Apache-2.0"></a>
   <img src="https://img.shields.io/badge/platform-Linux%20x86__64%20%7C%20ARM64%20%7C%20macOS%20arm64%20%7C%20x86__64-0F172A?style=flat-square" alt="Platform Linux x86_64 and ARM64, macOS arm64 and x86_64">
-  <img src="https://img.shields.io/badge/compiler-439%20KB-0F172A?style=flat-square" alt="Compiler 439 KB">
-  <img src="https://img.shields.io/badge/tests-52%2F52%20%C2%B7%20ASan%2042%2F42-22C55E?style=flat-square" alt="Tests passing">
+  <img src="https://img.shields.io/badge/compiler-459%20KB-0F172A?style=flat-square" alt="Compiler 459 KB">
+  <img src="https://img.shields.io/badge/tests-57%2F57%20%C2%B7%20ASan%2047%2F47-22C55E?style=flat-square" alt="Tests passing">
 </p>
 
 <p align="center">
@@ -42,7 +42,7 @@ The compiler is a single C11 executable. There is no LLVM dependency and no runt
 Install with one command on Linux x86_64, Linux ARM64, macOS Apple Silicon, or macOS Intel:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.2.0/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.3.0/install.sh | sh
 ```
 
 The script detects whether it is running from a checkout, an extracted release tarball, or a pipe. With no local files it selects the native prebuilt archive, verifies its `.sha256` with `sha256sum` on Linux or `shasum -a 256` on macOS, installs `lyn` plus `runtime/`, `std/`, `SPEC.md`, and editor support, then runs `lyn doctor`. Unsupported hosts and unavailable archives fall back to a local C11 build.
@@ -59,8 +59,8 @@ lyn doctor
 Pin a release or choose a prefix:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.2.0/install.sh | LYN_VERSION=v1.2.0 sh
-curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.2.0/install.sh | LYN_PREFIX="$HOME/.local" sh
+curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.3.0/install.sh | LYN_VERSION=v1.3.0 sh
+curl -fsSL https://raw.githubusercontent.com/Exelyn-Research/lyn-lang/refs/tags/v1.3.0/install.sh | LYN_PREFIX="$HOME/.local" sh
 ```
 
 `install.sh` installs the compiler to `/usr/local/bin/lyn` when run as root, or `~/.local/bin/lyn` otherwise. It places `runtime/`, `std/`, and `SPEC.md` under the matching `share/lyn` prefix. The only host dependency for compiling Lyn programs is a C11 compiler: `cc`, `gcc`, or `clang`.
@@ -96,10 +96,10 @@ official `assets/logo.svg` as the `.lyn` file icon. Optional editors and desktop
 utilities are skipped when they are not present; the compiler installation never
 fails because of them.
 
-Download `lyn-lang-1.2.0.vsix` from the [v1.2.0 release](https://github.com/Exelyn-Research/lyn-lang/releases/download/v1.2.0/lyn-lang-1.2.0.vsix) and install it from the download directory:
+Download `lyn-lang-1.3.0.vsix` from the [v1.3.0 release](https://github.com/Exelyn-Research/lyn-lang/releases/download/v1.3.0/lyn-lang-1.3.0.vsix) and install it from the download directory:
 
 ```sh
-code --install-extension lyn-lang-1.2.0.vsix
+code --install-extension lyn-lang-1.3.0.vsix
 ```
 
 For Tree-sitter editors, use the standalone grammar at
@@ -131,7 +131,7 @@ lyn doctor
 ```
 
 ```text
-lyn doctor — 1.2.0
+lyn doctor — 1.3.0
   LYN_HOME         : /home/you/.local/share/lyn (LYN_HOME)
   runtime          : /home/you/.local/share/lyn/runtime
   std              : /home/you/.local/share/lyn/std
@@ -174,7 +174,7 @@ Contracts are written next to the function or struct they protect. They are not 
 
 <p align="center">
   <a href="docs/contract-card.md">
-    <img src="assets/lyn-contract-card.png" alt="Lyn v1.2.0 contract verification card: struct invariants, requires and ensures clauses, a fail-closed policy gate, and kernel audit output" width="100%">
+    <img src="assets/lyn-contract-card.png" alt="Lyn v1.3.0 contract verification card: struct invariants, requires and ensures clauses, a fail-closed policy gate, and kernel audit output" width="100%">
   </a>
 </p>
 
@@ -453,27 +453,57 @@ $ lyn doctor
 
 ---
 
+## Traits, C Imports, and Portable Builds
+
+Lyn 1.3 adds trait-based static and dynamic dispatch, C header imports, source-mapped C99, static linking, and a Windows C-emission target:
+
+```lyn
+trait StorageBackend {
+    fn get(self, key: str) -> str requires key != ""
+}
+
+impl StorageBackend for FileStore {
+    fn get(self, key: str) -> str { return self.root + key }
+}
+
+fn load<T: StorageBackend>(store: T, key: str) -> str {
+    return store.get(key)
+}
+
+let backend: dyn StorageBackend = FileStore { root: "/data/" }
+```
+
+`impl` methods inherit trait contracts. Concrete receivers dispatch directly; `dyn Trait` and bounded generics use an ARC-managed vtable. `@cimport("math.h")` includes a C header and binds common functions and constants without hand-written `extern` declarations.
+
+```sh
+lyn build src/main.lyn -o app --release --static   # zero-dependency native binary
+lyn build src/main.lyn --target windows-x86_64 --emit-c app.c
+lyn build src/main.lyn --emit-c app.c --no-line-directives
+```
+
+Generated C carries `#line` directives by default, so sanitizer and compiler diagnostics map to the `.lyn` source. `--static` omits curl/TLS and links only libc; cross-compiling a Windows executable requires `x86_64-w64-mingw32-gcc`, while C emission works without it.
+
 ## Architectural & Measured Profile
 
 <a id="profile"></a>
 
-Lyn 1.2.0 is measured on a release build with `cc -O2` on a 4-core x86_64 Linux host. The harness is reproducible with `./benchmarks/run_benchmarks.sh`; raw results live in `benchmarks/results.md`.
+Lyn 1.3.0 is measured on a release build with `cc -O2` on a 4-core x86_64 Linux host. The harness is reproducible with `./benchmarks/run_benchmarks.sh`; raw results live in `benchmarks/results.md`.
 
 <p align="center">
-  <img src="assets/metrics.svg" alt="Lyn v1.2.0 measured profile: 81 ms compile, 27 MB peak RSS, 103 KB CLI binary, 27,104 req/s at 0.811 ms p99" width="100%">
+  <img src="assets/metrics.svg" alt="Lyn v1.3.0 measured profile: 130 ms compile, 27 MB peak RSS, 111 KB CLI binary, 25,041 req/s at 0.927 ms p99" width="100%">
 </p>
 
-| Lyn v1.2.0, release build | Measured |
+| Lyn v1.3.0, release build | Measured |
 | --- | ---: |
-| Compile, recursive `fib(32)` | **81 ms** |
+| Compile, recursive `fib(32)` | **130 ms** |
 | Peak compile RSS | **27 MB** |
-| CLI binary, `-O2 -s` | **103 KB** |
-| Full SaaS binary, SPA + contracts | **195 KB** |
-| HTTP throughput, 5,000 keep-alive requests | **27,104 req/s** |
-| HTTP p99 latency | **0.811 ms** |
+| CLI binary, `-O2 -s` | **111 KB** |
+| Full SaaS binary, SPA + contracts | **199 KB** |
+| HTTP throughput, 5,000 keep-alive requests | **25,041 req/s** |
+| HTTP p99 latency | **0.927 ms** |
 | Endurance soak | **148,393 requests at 2.04 MB flat RSS** |
-| Full SaaS build | **0.51 s** |
-| Compiler binary, `-O2 -s` | **439 KB** |
+| Full SaaS build | **0.57 s** |
+| Compiler binary, `-O2 -s` | **459 KB** |
 
 The SaaS numbers come from `examples/exelyn_agent_cloud`; the HTTP numbers use the same minimal keep-alive handler across the harness. These are single-host engineering measurements, useful for regression tracking and build sizing.
 
@@ -488,7 +518,7 @@ The matrix compares architecture and delivery model, not benchmark scores. The L
 | **Formal Verification** | Built-in `requires` / `ensures` / `invariant` / `old`; static checks, runtime guards, Z3 SMT `--prove` | No built-in contracts; external crates and macros | No built-in contracts; tests and external tools | No built-in contracts; tests and external tools | Contracts arrive in C++26; current code uses assertions and external tools | Dependent types and formal proof obligations through AnTT |
 | **Package Management** | Content-addressed Git cache; `lyn add`, `lyn.lock`, `lyn fetch`, `--offline` verification | Cargo registry, `Cargo.toml`, `Cargo.lock` | Go modules, `go.mod`, `go.sum` | `build.zig.zon` dependency graph | vcpkg, Conan, CMake FetchContent, system packages | Research toolchain; dependency model tied to AnTT proofs |
 | **AI Diagnostics** | `--ai-json` with stable code, kind, message, line, col, hint; `lyn doc --ai`; Z3 counterexample JSON | `cargo --message-format=json`; rustc text diagnostics | Compiler text and `go vet -json` | Compiler text and verbose build output | Compiler text; Clang `-fdiagnostics-format=json` | Type errors and proof obligations |
-| **Binary Footprint** | 103 KB CLI; 195 KB full SaaS; links libc | 300 KB to several MB depending on std and allocator | 2–8 MB static; runtime included | Small; depends on libc and allocator | 16 KB minimal plus libc/libstdc++ | Research artifact; footprint tied to proof runtime |
+| **Binary Footprint** | 111 KB CLI; 199 KB full SaaS; links libc | 300 KB to several MB depending on std and allocator | 2–8 MB static; runtime included | Small; depends on libc and allocator | 16 KB minimal plus libc/libstdc++ | Research artifact; footprint tied to proof runtime |
 
 ### Six-Language Measured Comparison
 
@@ -499,10 +529,10 @@ numbers produced by this harness.
 
 | Language | Host status | Compile | Binary | HTTP req/s | p99 | Contracts |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| **Lyn** | measured | **81 ms** | **103 KB** | **27,104** | **0.811 ms** | `requires` / `ensures` / `invariant` / `old` |
+| **Lyn** | measured | **130 ms** | **111 KB** | **25,041** | **0.927 ms** | `requires` / `ensures` / `invariant` / `old` |
 | **Rust** | toolchain absent | baseline: slower than C | 300 KB–2 MB typical | baseline: LLVM-class | baseline: low | external crates/macros |
 | **Go** | toolchain absent | baseline: fast | 2–8 MB static | baseline: GC runtime | baseline: low ms | none |
-| **C++20** | measured (g++) | **78 ms** | **16 KB** | **36,416** | **1.557 ms** | none until C++26 |
+| **C++20** | measured (g++) | **82 ms** | **16 KB** | **30,946** | **2.195 ms** | none until C++26 |
 | **Zig** | toolchain absent | baseline: fast | 100 KB–1 MB typical | baseline: native | baseline: low | none |
 | **Anthropic Rattle** | research preview absent | research toolchain | research artifact | not packaged | not packaged | dependent-type / AnTT proofs |
 
@@ -510,7 +540,7 @@ Raw output: `benchmarks/results.md`. The harness measures recursive `fib(32)`,
 peak compiler RSS, stripped binary size, and 5,000 keep-alive HTTP requests
 over 50 connections, taking the median of three runs.
 
-Lyn occupies a deliberate point in this space: a 439 KB compiler, millisecond builds, contracts that application code can use directly, and one native binary for services and tooling. It does not try to match Rust's zero-cost generic model, Go's ecosystem breadth, Zig's `comptime`, or C++'s raw control.
+Lyn occupies a deliberate point in this space: a 459 KB compiler, millisecond builds, contracts that application code can use directly, and one native binary for services and tooling. It does not try to match Rust's zero-cost generic model, Go's ecosystem breadth, Zig's `comptime`, or C++'s raw control.
 
 ---
 
@@ -600,7 +630,7 @@ fn main() -> int {
 ```sh
 lyn init billing
 cd billing
-lyn add https://github.com/acme/ledger.git@v1.2.0
+lyn add https://github.com/acme/ledger.git@v1.3.0
 lyn fetch
 lyn build src/main.lyn -o app --release --offline
 ```
@@ -609,7 +639,7 @@ lyn build src/main.lyn -o app --release --offline
 
 ```toml
 [dependencies]
-ledger = { git = "https://github.com/acme/ledger.git", tag = "v1.2.0" }
+ledger = { git = "https://github.com/acme/ledger.git", tag = "v1.3.0" }
 ```
 
 and writes a reproducible lock entry:
@@ -618,7 +648,7 @@ and writes a reproducible lock entry:
 [[package]]
 name = "ledger"
 git = "https://github.com/acme/ledger.git"
-tag = "v1.2.0"
+tag = "v1.3.0"
 rev = "b8320f29e78f6c0af695390b51f89494a3d54910"
 hash = "sha256:01609ee8022d69fcaa6fcd36187b090d45a188b5fc46ef2fa86da1aa04dc73b3"
 path = "/home/you/.cache/lyn/packages/ledger-01609ee8022d69fc"
@@ -671,7 +701,7 @@ python3 examples/exelyn_agent_cloud/tests/e2e.py http://127.0.0.1:8080
 python3 examples/exelyn_agent_cloud/tests/load.py http://127.0.0.1:8080 100
 ```
 
-The example is 1,732 lines of Lyn. The release binary is 195 KB and links only libc. The E2E suite walks signup → login → agent CRUD → key issue → contract-verified run → credit ledger → stats/logs → playground → SSE → cross-account isolation → teardown.
+The example is 1,665 lines of Lyn. The release binary is 199 KB and links only libc. The E2E suite walks signup → login → agent CRUD → key issue → contract-verified run → credit ledger → stats/logs → playground → SSE → cross-account isolation → teardown.
 
 ---
 
@@ -691,8 +721,10 @@ python3 examples/exelyn_agent_cloud/tests/e2e.py http://127.0.0.1:8080
 ./benchmarks/run_benchmarks.sh                   # empirical benchmark table
 ```
 
-v1.2.0 adds C FFI (`extern "C"`, `@link`, `cstr`, `ptr`, `null`) and a
-`wasm32-wasi` target with `--emit-c`. It builds on v1.1.0, which added capturing
+v1.3.0 adds traits and dynamic dispatch (`trait`, `impl`, `dyn`, bounded
+generics), `@cimport(...)` bindings, source-mapped C99 (`#line`), `--static`
+linking, a `windows-x86_64` target, and C FFI (`extern "C"`, `@link`, `cstr`,
+`ptr`, `null`), plus a `wasm32-wasi` target with `--emit-c`. It builds on v1.1.0, which added capturing
 and block-body closures, local multi-file imports, top-level `test` blocks with
 contract fuzzing, `lyn lsp`, WebSocket routes, thread-safe HTTP rate limits, and
 the `std.time`, `std.sync`, `std.process`, `std.regex`, and `std.log` modules.
@@ -707,8 +739,8 @@ Current results:
 
 | Suite | Result |
 | --- | ---: |
-| Language + contracts | 51 / 51 |
-| AddressSanitizer | 41 / 41, zero leaks |
+| Language + contracts | 57 / 57 |
+| AddressSanitizer | 47 / 47, zero leaks |
 | HTTP concurrency | 2,000 requests, 0 failures |
 | HTTP keep-alive | 5 reused HTTP/1.1 requests; HTTP/1.0 closes |
 | Rate limiter | Burst of 3 → 200, overflow → 429 |

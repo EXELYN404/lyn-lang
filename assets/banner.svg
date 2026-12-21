@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-labelledby="title desc">
-  <title id="title">Lyn v1.2.0 — compiled systems language with native contracts</title>
+  <title id="title">Lyn v1.3.0 — compiled systems language with native contracts</title>
   <desc id="desc">Lyn README banner: official Lyn mark, wordmark, and a compact contract verification panel.</desc>
   <defs>
     <style>
@@ -43,7 +43,7 @@
 
   <rect x="452" y="44" width="692" height="232" fill="#0B0B0F" stroke="#1F1F23"/>
   <text x="476" y="76" class="mono zinc" font-size="10" letter-spacing="2">CONTRACT VERIFICATION</text>
-  <text x="1120" y="76" text-anchor="end" class="mono muted" font-size="10" letter-spacing="1.8">v1.2.0</text>
+  <text x="1120" y="76" text-anchor="end" class="mono muted" font-size="10" letter-spacing="1.8">v1.3.0</text>
   <line x1="476" y1="90" x2="1120" y2="90" class="hair"/>
 
   <g class="mono pre" font-size="14" xml:space="preserve">

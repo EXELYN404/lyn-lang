@@ -41,6 +41,18 @@ static void gen_block(G *g, Stmt *s);
 static const char *ctype(G *g, Type *t);
 static const char *conv_for(G *g, Type *t);
 
+static void cstr_raw(Buf *b, const char *s, size_t n);
+
+int lyn_line_directives = 1;
+
+static void line_directive(G *g, int line, const char *path) {
+    if (!lyn_line_directives || line <= 0 || !path || !*path) return;
+    buf_puts(g->cur, "#line ");
+    buf_printf(g->cur, "%d ", line);
+    cstr_raw(g->cur, path, strlen(path));
+    buf_putc(g->cur, '\n');
+}
+
 static char *tmpname(G *g, const char *prefix) {
     return arena_printf(g->a, "__%s%d", prefix, ++g->tmp);
 }
@@ -175,6 +187,9 @@ static const char *ctype(G *g, Type *t) {
             return arena_printf(g->a, "Lyn_%s *",
                                 t->st ? st_cname(t->st)
                                       : (t->name ? t->name : "Unknown"));
+        case TY_DYN:
+            return arena_printf(g->a, "Lyn_Dyn_%s *",
+                                t->tr ? t->tr->name : (t->name ? t->name : "Unknown"));
         default: return "void *";
     }
 }
@@ -542,6 +557,20 @@ static char *gen_user_call(G *g, Expr *e) {
                        ? e->callee->params[i].ty
                        : at;
         char *ce = gen_expr(g, e->args[i]);
+        if (pt && pt->kind == TY_DYN && at && at->kind == TY_STRUCT && at->st) {
+            if (!e->args[i]->owned) ce = arena_printf(g->a, "LYN_RETAIN(%s)", ce);
+            ce = arena_printf(g->a, "Lyn_Dyn_%s__wrap(%s, &Lyn_VT_%s__%s)",
+                              pt->tr ? pt->tr->name : pt->name, ce,
+                              pt->tr ? pt->tr->name : pt->name,
+                              st_cname(at->st));
+            char *t = tmpname(g, "dyn");
+            estmt(g, "%s %s = %s;", ctype(g, pt), t, ce);
+            args[i] = t;
+            release_expr[i] = t;
+            release_arg[i] = 1;
+            need = 1;
+            continue;
+        }
         if (is_ref(at) && e->args[i]->owned) {
             char *t = tmpname(g, "a");
             estmt(g, "%s %s = %s;", ctype(g, at), t, ce);
@@ -962,6 +991,12 @@ static char *gen_to_dst(G *g, Type *dst, Expr *e) {
         ce = gen_expr(g, e);
     else
         ce = gen_owned(g, e);
+    if (dst && dst->kind == TY_DYN && e && e->ty && e->ty->kind == TY_STRUCT &&
+        e->ty->st)
+        return arena_printf(g->a, "Lyn_Dyn_%s__wrap(%s, &Lyn_VT_%s__%s)",
+                            dst->tr ? dst->tr->name : dst->name, ce,
+                            dst->tr ? dst->tr->name : dst->name,
+                            st_cname(e->ty->st));
     return coerce_value(g, dst, e ? e->ty : NULL, ce);
 }
 
@@ -1028,6 +1063,31 @@ static char *gen_method(G *g, Expr *e) {
     char *a2 = e->nargs > 2 ? gen_expr(g, e->args[2]) : NULL;
     char *out = NULL;
     Type *rt = e->ty;
+    if (recv && recv->kind == TY_STRUCT && e->callee && e->callee->is_impl) {
+        Buf call;
+        buf_init(&call);
+        buf_printf(&call, "lyn_fn_%s(%s", fn_cname(e->callee), rc);
+        if (e->nargs > 0) buf_printf(&call, ", %s", a0);
+        if (e->nargs > 1) buf_printf(&call, ", %s", a1);
+        if (e->nargs > 2) buf_printf(&call, ", %s", a2);
+        buf_puts(&call, ")");
+        out = arena_strdup(g->a, call.data);
+        buf_free(&call);
+        return finish_release(g, rt, out, recv_tmp);
+    }
+    if (recv && recv->kind == TY_DYN && e->trait_method) {
+        Buf call;
+        buf_init(&call);
+        buf_printf(&call, "%s->vt->m%d(%s->self", rc,
+                   e->trait_method->vtable_index, rc);
+        if (e->nargs > 0) buf_printf(&call, ", %s", a0);
+        if (e->nargs > 1) buf_printf(&call, ", %s", a1);
+        if (e->nargs > 2) buf_printf(&call, ", %s", a2);
+        buf_puts(&call, ")");
+        out = arena_strdup(g->a, call.data);
+        buf_free(&call);
+        return finish_release(g, rt, out, recv_tmp);
+    }
 #define RET(expr)                                                              \
     do {                                                                       \
         out = (char *)(expr);                                                  \
@@ -2028,6 +2088,7 @@ static void gen_ensures(G *g, FnDecl *fn) {
 
 static void gen_stmt(G *g, Stmt *s) {
     if (!s) return;
+    line_directive(g, s->line, g->fn && g->fn->path ? g->fn->path : g->p->path);
     switch (s->kind) {
         case ST_LET: {
             const char *cn = local_name(g, s->name);
@@ -2527,6 +2588,7 @@ static void gen_extern_fn(G *g, FnDecl *f) {
     g->indent = 1;
     g->scope = NULL;
     gscope_push(g);
+    line_directive(g, f->line, f->path ? f->path : g->p->path);
     for (int i = 0; i < f->nparams; i++)
         estmt(g, "(void)%s;", local_name(g, f->params[i].name));
     for (int i = 0; i < f->nreqs; i++) {
@@ -2592,6 +2654,7 @@ static void gen_fn(G *g, FnDecl *f) {
     g->indent = 1;
     g->scope = NULL;
     gscope_push(g);
+    line_directive(g, f->line, f->path ? f->path : g->p->path);
     for (int i = 0; i < f->nparams; i++)
         estmt(g, "(void)%s;", local_name(g, f->params[i].name));
 
@@ -2669,6 +2732,76 @@ static void gen_fn(G *g, FnDecl *f) {
     buf_puts(&g->bodies, "}\n\n");
     buf_free(&body);
     g->fn = NULL;
+}
+
+static FnDecl *impl_method_named(ImplDecl *im, const char *name) {
+    for (int i = 0; i < im->nmethods; i++)
+        if (!strcmp(im->methods[i]->name, name)) return im->methods[i];
+    return NULL;
+}
+
+static void gen_traits(G *g) {
+    Buf *out = &g->structs;
+    for (int i = 0; i < g->p->ntraits; i++) {
+        TraitDecl *tr = g->p->traits[i];
+        buf_printf(out, "typedef struct Lyn_VT_%s Lyn_VT_%s;\n", tr->name, tr->name);
+        buf_printf(out, "struct Lyn_VT_%s {\n", tr->name);
+        for (int k = 0; k < tr->nmethods; k++) {
+            FnDecl *m = tr->methods[k];
+            buf_printf(out, "  %s (*m%d)(void *", ctype(g, m->ret), k);
+            for (int j = 0; j < m->nparams; j++) {
+                if (m->params[j].is_self) continue;
+                buf_printf(out, ", %s", ctype(g, m->params[j].ty));
+            }
+            buf_puts(out, ");\n");
+        }
+        buf_puts(out, "};\n");
+        buf_printf(out, "struct Lyn_Dyn_%s {\n  LynRef ref;\n  void *self;\n  const Lyn_VT_%s *vt;\n};\n",
+                   tr->name, tr->name);
+        buf_printf(out,
+                   "static void Lyn_Dyn_%s__drop(void *p) {\n"
+                   "  Lyn_Dyn_%s *d = (Lyn_Dyn_%s *)p;\n"
+                   "  if (d->self) lyn_release_(d->self);\n}\n",
+                   tr->name, tr->name, tr->name);
+        buf_printf(out,
+                   "static Lyn_Dyn_%s *Lyn_Dyn_%s__wrap(void *self, const Lyn_VT_%s *vt) {\n"
+                   "  Lyn_Dyn_%s *d = (Lyn_Dyn_%s *)lyn_obj_new(sizeof(Lyn_Dyn_%s), Lyn_Dyn_%s__drop);\n"
+                   "  d->self = self;\n  d->vt = vt;\n  return d;\n}\n",
+                   tr->name, tr->name, tr->name, tr->name, tr->name, tr->name,
+                   tr->name);
+        for (int k = 0; k < g->p->nimpls; k++) {
+            ImplDecl *im = g->p->impls[k];
+            if (im->tr != tr) continue;
+            for (int j = 0; j < im->nmethods; j++) {
+                FnDecl *m = im->methods[j];
+                char *wn = arena_printf(g->a, "Lyn_%s__%s__%s", tr->name,
+                                        im->type_name, m->name);
+                m->wrapper = wn;
+                buf_printf(out, "static %s %s(void *self", ctype(g, m->ret), wn);
+                for (int x = 0; x < m->nparams; x++) {
+                    if (m->params[x].is_self) continue;
+                    buf_printf(out, ", %s %s", ctype(g, m->params[x].ty),
+                               local_name(g, m->params[x].name));
+                }
+                buf_printf(out, ") {\n  return lyn_fn_%s((Lyn_%s *)self",
+                           fn_cname(m), st_cname(im->st));
+                for (int x = 0; x < m->nparams; x++) {
+                    if (m->params[x].is_self) continue;
+                    buf_printf(out, ", %s", local_name(g, m->params[x].name));
+                }
+                buf_puts(out, ");\n}\n");
+            }
+            buf_printf(out, "static const Lyn_VT_%s Lyn_VT_%s__%s = {\n", tr->name,
+                       tr->name, im->type_name);
+            for (int j = 0; j < tr->nmethods; j++) {
+                FnDecl *tm = tr->methods[j];
+                FnDecl *m = impl_method_named(im, tm->name);
+                buf_printf(out, "  %s,\n", m && m->wrapper ? m->wrapper : "NULL");
+            }
+            buf_puts(out, "};\n");
+        }
+    }
+    buf_putc(out, '\n');
 }
 
 static void gen_test_fn(G *g, TestDecl *t, int idx) {
@@ -2880,6 +3013,7 @@ static char *gen_program_mode(Arena *a, Program *p, Diags *d, int test_mode,
     buf_puts(&g.protos, "\n");
 
     for (int i = 0; i < p->nstructs; i++) gen_struct(&g, p->structs[i]);
+    gen_traits(&g);
     for (int i = 0; i < p->nfns; i++) {
         if (p->fns[i]->is_extern) gen_extern_fn(&g, p->fns[i]);
         else gen_fn(&g, p->fns[i]);
@@ -2907,6 +3041,12 @@ static char *gen_program_mode(Arena *a, Program *p, Diags *d, int test_mode,
     Buf out;
     buf_init(&out);
     buf_puts(&out, "/* generated by lyn " LYN_VERSION " — do not edit */\n");
+    for (int i = 0; i < p->ncimports; i++) {
+        const char *h = p->cimports[i];
+        if (!h) continue;
+        if (h[0] == '<') buf_printf(&out, "#include %s\n", h);
+        else buf_printf(&out, "#include <%s>\n", h);
+    }
     buf_puts(&out, "#include \"lyn_runtime.h\"\n");
     if (test_mode) buf_puts(&out, "#include <setjmp.h>\n");
     buf_puts(&out, "\n");
@@ -2916,6 +3056,11 @@ static char *gen_program_mode(Arena *a, Program *p, Diags *d, int test_mode,
     for (int i = 0; i < p->nstructs; i++) {
         const char *sc = st_cname(p->structs[i]);
         buf_printf(&out, "typedef struct Lyn_%s Lyn_%s;\n", sc, sc);
+    }
+    for (int i = 0; i < p->ntraits; i++) {
+        const char *tn = p->traits[i]->name;
+        buf_printf(&out, "typedef struct Lyn_Dyn_%s Lyn_Dyn_%s;\n", tn, tn);
+        buf_printf(&out, "typedef struct Lyn_VT_%s Lyn_VT_%s;\n", tn, tn);
     }
     buf_puts(&out, "\n");
     for (int i = 0; i < p->nconsts; i++) {

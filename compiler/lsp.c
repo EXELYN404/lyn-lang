@@ -381,6 +381,9 @@ static void analysis_free(Analysis *an) {
         free(an->p->tests);
         free(an->p->globals);
         free(an->p->imports);
+        free(an->p->traits);
+        free(an->p->impls);
+        free(an->p->cimports);
     }
     arena_free(&an->a);
     memset(an, 0, sizeof *an);
@@ -392,6 +395,7 @@ static int analyze(Doc *doc, Analysis *an) {
     diags_init(&an->d, &an->a);
     an->p = parse_program(&an->a, &an->d, doc->path, doc->text, doc->len);
     if (an->d.errors == 0) load_local_imports(&an->a, &an->d, an->p);
+    if (an->d.errors == 0) load_cimports(&an->a, &an->d, an->p);
     if (an->d.errors == 0) check_program(&an->a, &an->d, an->p);
     return an->d.errors;
 }
@@ -492,6 +496,18 @@ static const char *ty_repr(Arena *a, Type *t) {
 static FnDecl *find_fn_decl(Program *p, const char *name) {
     for (int i = 0; i < p->nfns; i++)
         if (!strcmp(p->fns[i]->name, name)) return p->fns[i];
+    return NULL;
+}
+static TraitDecl *find_trait_decl(Program *p, const char *name) {
+    for (int i = 0; i < p->ntraits; i++)
+        if (!strcmp(p->traits[i]->name, name)) return p->traits[i];
+    return NULL;
+}
+static ImplDecl *find_impl_decl(Program *p, const char *name) {
+    for (int i = 0; i < p->nimpls; i++)
+        if (!strcmp(p->impls[i]->type_name, name) ||
+            !strcmp(p->impls[i]->trait_name, name))
+            return p->impls[i];
     return NULL;
 }
 static StructDecl *find_struct_decl(Program *p, const char *name) {
@@ -602,6 +618,29 @@ static char *hover_text(Analysis *an, const char *word) {
         buf_puts(&b, "}\n```");
         return b.data;
     }
+    TraitDecl *tr = find_trait_decl(an->p, word);
+    if (tr) {
+        buf_printf(&b, "```lyn\ntrait %s {\n", tr->name);
+        for (int i = 0; i < tr->nmethods; i++) {
+            FnDecl *m = tr->methods[i];
+            buf_printf(&b, "  fn %s(", m->name);
+            for (int k = 0; k < m->nparams; k++) {
+                if (k) buf_puts(&b, ", ");
+                if (m->params[k].is_self) buf_puts(&b, "self");
+                else buf_printf(&b, "%s: %s", m->params[k].name,
+                                ty_repr(&an->a, m->params[k].ty));
+            }
+            buf_printf(&b, ") -> %s\n", ty_repr(&an->a, m->ret));
+        }
+        buf_puts(&b, "}\n```");
+        return b.data;
+    }
+    ImplDecl *im = find_impl_decl(an->p, word);
+    if (im) {
+        buf_printf(&b, "```lyn\nimpl %s for %s\n```", im->trait_name,
+                   im->type_name);
+        return b.data;
+    }
     ConstDecl *c = find_const_decl(an->p, word);
     if (c) {
         buf_printf(&b, "```lyn\nconst %s: %s\n```", c->name,
@@ -667,6 +706,10 @@ static void handle_definition(Doc *doc, JVal *id, JVal *params) {
     if (f) { path = f->path; dline = f->line; dcol = f->col; }
     StructDecl *s = find_struct_decl(an.p, word);
     if (!path && s) { path = s->path; dline = s->line; dcol = s->col; }
+    TraitDecl *tr = find_trait_decl(an.p, word);
+    if (!path && tr) { path = tr->path; dline = tr->line; dcol = tr->col; }
+    ImplDecl *im = find_impl_decl(an.p, word);
+    if (!path && im) { path = im->path; dline = im->line; dcol = im->col; }
     ConstDecl *c = find_const_decl(an.p, word);
     if (!path && c) { path = c->path; dline = c->line; dcol = c->col; }
     TestDecl *t = find_test_decl(an.p, word);
@@ -727,6 +770,20 @@ static void handle_symbols(Doc *doc, JVal *id) {
         first = 0;
         symbol_item(&b, s->name, 23, s->line, s->col, "struct");
     }
+    for (int i = 0; i < an.p->ntraits; i++) {
+        TraitDecl *tr = an.p->traits[i];
+        if (tr->path && strcmp(tr->path, doc->path) != 0) continue;
+        if (!first) buf_puts(&b, ",");
+        first = 0;
+        symbol_item(&b, tr->name, 11, tr->line, tr->col, "trait");
+    }
+    for (int i = 0; i < an.p->nimpls; i++) {
+        ImplDecl *im = an.p->impls[i];
+        if (im->path && strcmp(im->path, doc->path) != 0) continue;
+        if (!first) buf_puts(&b, ",");
+        first = 0;
+        symbol_item(&b, im->type_name, 5, im->line, im->col, "impl");
+    }
     for (int i = 0; i < an.p->nconsts; i++) {
         ConstDecl *c = an.p->consts[i];
         if (c->path && strcmp(c->path, doc->path) != 0) continue;
@@ -758,7 +815,8 @@ static void handle_completion(Doc *doc, JVal *id) {
                                "in", "match", "return", "struct", "const",
                                "import", "requires", "ensures", "invariant",
                                "true", "false", "none", "spawn", "test",
-                               "assert", "assert_eq", NULL};
+                               "trait", "impl", "dyn", "cimport", "assert",
+                               "assert_eq", NULL};
     for (int i = 0; kw[i]; i++) {
         if (!first) buf_puts(&b, ",");
         first = 0;
@@ -772,6 +830,13 @@ static void handle_completion(Doc *doc, JVal *id) {
         buf_puts(&b, "{\"label\":");
         json_quote(&b, an.p->fns[i]->name);
         buf_puts(&b, ",\"kind\":3,\"detail\":\"fn\"}");
+    }
+    for (int i = 0; i < an.p->ntraits; i++) {
+        if (!first) buf_puts(&b, ",");
+        first = 0;
+        buf_puts(&b, "{\"label\":");
+        json_quote(&b, an.p->traits[i]->name);
+        buf_puts(&b, ",\"kind\":11,\"detail\":\"trait\"}");
     }
     for (int i = 0; i < an.p->nstructs; i++) {
         if (!first) buf_puts(&b, ",");

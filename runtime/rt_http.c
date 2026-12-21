@@ -677,7 +677,7 @@ static void send_all(int fd, const char *buf, size_t n) {
 static void send_response(int fd, LynHttpResponse *r, int keep_alive) {
     char head[4096];
     int n = snprintf(head, sizeof head,
-                     "HTTP/1.1 %d %s\r\nServer: lyn/1.2.0\r\nContent-Type: %s\r\n",
+                     "HTTP/1.1 %d %s\r\nServer: lyn/1.3.0\r\nContent-Type: %s\r\n",
                      r->status, status_text(r->status), r->ctype);
     send_all(fd, head, (size_t)n);
     for (int i = 0; i < r->nh; i++) {

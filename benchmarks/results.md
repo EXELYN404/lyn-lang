@@ -1,9 +1,9 @@
 # Lyn empirical benchmarks
 
-Generated: 2026-12-21T03:18:00Z
+Generated: 2026-12-21T06:53:22Z
 
 - CPU: AMD EPYC 9B14 (4 cores)
-- Lyn: lyn 1.2.0 (C11, ARC, contract-verified)
+- Lyn: lyn 1.3.0 (C11, ARC, contract-verified)
 - C: cc (Debian 14.2.0-19) 14.2.0
 - C++: g++ (Debian 14.2.0-19) 14.2.0
 - Workload: recursive fib(32), release build, median of 3 runs
@@ -12,22 +12,22 @@ Generated: 2026-12-21T03:18:00Z
 
 | Language | Compile ms | Peak compile RSS MB | Binary KB | fib(32) ms | HTTP req/s | HTTP p99 ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Lyn | 81 | 27 | 103 | 4 | 27103.7 | 0.811 |
-| C (gcc -O2) | 62 | 26 | 16 | 4 | 37901.4 | 1.406 |
-| C++ (g++ -O2) | 78 | 28 | 16 | 4 | 36416.1 | 1.557 |
+| Lyn | 130 | 27 | 111 | 10 | 25041.1 | 0.927 |
+| C (gcc -O2) | 66 | 26 | 16 | 4 | 31398.0 | 1.681 |
+| C++ (g++ -O2) | 82 | 28 | 16 | 4 | 30945.6 | 2.195 |
 
 ## Six-language comparison
 
 | Language | Host status | Compile ms | Binary KB | HTTP req/s | p99 ms | Memory/backend | Contracts |
 | --- | --- | ---: | ---: | ---: | ---: | --- | --- |
-| **Lyn** | measured | 81 | 103 | 27103.7 | 0.811 | ARC + C99 | requires / ensures / invariant / old |
+| **Lyn** | measured | 130 | 111 | 25041.1 | 0.927 | ARC + C99 | requires / ensures / invariant / old |
 | **Rust** | rustc/cargo absent | n/a | 300-2000 baseline | n/a | n/a | borrow checker + LLVM | external crates/macros |
 | **Go** | go absent | n/a | 2000-8000 baseline | n/a | n/a | tracing GC + native backend | none |
-| **C++20** | measured | 78 | 16 | 36416.1 | 1.557 | RAII/manual + GCC/LLVM | none until C++26 |
+| **C++20** | measured | 82 | 16 | 30945.6 | 2.195 | RAII/manual + GCC/LLVM | none until C++26 |
 | **Zig** | zig absent | n/a | 100-1000 baseline | n/a | n/a | explicit allocators + LLVM | none |
 | **Anthropic Rattle** | research preview absent | n/a | research artifact | n/a | n/a | AnTT dependent types -> x86 | dependent-type proofs |
 
-HTTP server build: Lyn 59ms/103KB, C 58ms/16KB, C++ 466ms/18KB.
+HTTP server build: Lyn 118ms/111KB, C 59ms/16KB, C++ 473ms/18KB.
 
 ## Cited baselines (not measured here)
 

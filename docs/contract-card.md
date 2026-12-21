@@ -1,7 +1,7 @@
 # Contract verification card
 
 <p align="center">
-  <img src="../assets/lyn-contract-card.png" alt="Lyn v1.2.0 contract verification card showing a policy gate, requires and ensures clauses, and kernel audit output" width="100%">
+  <img src="../assets/lyn-contract-card.png" alt="Lyn v1.3.0 contract verification card showing a policy gate, requires and ensures clauses, and kernel audit output" width="100%">
 </p>
 
 This card is a visual summary of Lyn's contract model: invariants on data,

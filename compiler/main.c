@@ -23,11 +23,13 @@ static void usage(void) {
     printf("  lyn init <project>            scaffold lyn.toml, src/main.lyn, src/util.lyn, AGENTS.md\n");
     printf("  lyn run <file.lyn> [--target wasm32-wasi] [-- args]  compile and execute\n");
     printf("  lyn build <file.lyn> [-o out] [--release] [--asan] [--ubsan] [--prove] [--test]\n");
-    printf("                            [--target wasm32-wasi] [--emit-c out.c]\n");
+    printf("                            [--target native|wasm32-wasi|windows-x86_64] [--static]\n");
+    printf("                            [--emit-c out.c] [--no-line-directives]\n");
     printf("  lyn test [path] [--fuzz N] [--asan] [--ai-json]\n");
     printf("  lyn verify <file.lyn|dir> [--ai-json] [--prove]\n");
     printf("  lyn fmt <file.lyn> [--check]  deterministic formatter\n");
     printf("  lyn doc [--ai]                compact reference for humans and tooling\n");
+    printf("  lyn lsp                       stdio Language Server Protocol server\n");
     printf("  lyn doctor                    check LYN_HOME, compiler and sanitizers\n");
     printf("  lyn add <git-url>[@tag]       content-addressed dependency install\n");
     printf("  lyn fetch                     restore dependencies from lyn.toml\n");
@@ -44,14 +46,20 @@ static char g_std_dir[PATH_MAX];
 static int g_offline = 0;
 static const char *g_target = "native";
 static const char *g_emit_c = NULL;
+static int g_static = 0;
 
 static int target_is_wasm(void) {
     return !strcmp(g_target, "wasm32-wasi") || !strcmp(g_target, "wasm32-wasi-preview1") ||
            !strcmp(g_target, "wasm32") || !strcmp(g_target, "wasi");
 }
 
+static int target_is_windows(void) {
+    return !strcmp(g_target, "windows-x86_64") || !strcmp(g_target, "windows");
+}
+
 static int target_valid(void) {
-    return !strcmp(g_target, "native") || target_is_wasm();
+    return !strcmp(g_target, "native") || target_is_wasm() ||
+           target_is_windows();
 }
 
 static int wasm_runtime_source(const char *name) {
@@ -264,8 +272,9 @@ static int build_runtime_objects(const char *dir, const char *srcdir, const char
         char base[256];
         snprintf(base, sizeof base, "%s", name);
         base[strlen(base) - 2] = 0;
-        snprintf(obj, sizeof obj, "%s/%s%s%s.o", dir, base,
+        snprintf(obj, sizeof obj, "%s/%s%s%s%s.o", dir, base,
                  target_is_wasm() ? "-wasm" : "",
+                 g_static ? "-static" : "",
                  asan && ubsan ? "-asan-ubsan" : asan ? "-asan" : ubsan ? "-ubsan" : "");
         struct stat st;
         if (stat(obj, &st) != 0) {
@@ -280,9 +289,10 @@ static int build_runtime_objects(const char *dir, const char *srcdir, const char
                          cc, dir, src, obj);
             else
                 snprintf(cmd, sizeof cmd,
-                         "%s -std=c11 -D_GNU_SOURCE -O2 -w%s -I %s "
+                         "%s -std=c11 -D_GNU_SOURCE -O2 -w%s%s -I %s "
                          "-I /usr/include/x86_64-linux-gnu -c %s -o %s",
-                         cc, san, dir, src, obj);
+                         cc, san, g_static ? " -DLYN_DISABLE_CURL" : "", dir, src,
+                         obj);
             if (getenv("LYN_DEBUG")) fprintf(stderr, "lyn: %s\n", cmd);
             if (run_cmd((char *const[]){"/bin/sh", "-c", cmd, NULL}) != 0) return -1;
         }
@@ -458,6 +468,46 @@ static void merge_program(Arena *a, Diags *d, Program *dst, Program *src) {
             dst->links[dst->nlinks++] = src->links[i];
         }
     }
+    for (int i = 0; i < src->ntraits; i++) {
+        int found = 0;
+        for (int j = 0; j < dst->ntraits; j++)
+            if (!strcmp(dst->traits[j]->name, src->traits[i]->name)) {
+                found = 1;
+                break;
+            }
+        if (!found) {
+            dst->traits = (TraitDecl **)realloc(
+                dst->traits, sizeof(TraitDecl *) * (size_t)(dst->ntraits + 1));
+            dst->traits[dst->ntraits++] = src->traits[i];
+        }
+    }
+    for (int i = 0; i < src->nimpls; i++) {
+        int found = 0;
+        for (int j = 0; j < dst->nimpls; j++)
+            if (!strcmp(dst->impls[j]->trait_name, src->impls[i]->trait_name) &&
+                !strcmp(dst->impls[j]->type_name, src->impls[i]->type_name)) {
+                found = 1;
+                break;
+            }
+        if (!found) {
+            dst->impls = (ImplDecl **)realloc(
+                dst->impls, sizeof(ImplDecl *) * (size_t)(dst->nimpls + 1));
+            dst->impls[dst->nimpls++] = src->impls[i];
+        }
+    }
+    for (int i = 0; i < src->ncimports; i++) {
+        int found = 0;
+        for (int j = 0; j < dst->ncimports; j++)
+            if (!strcmp(dst->cimports[j], src->cimports[i])) {
+                found = 1;
+                break;
+            }
+        if (!found) {
+            dst->cimports = (const char **)realloc(
+                dst->cimports, sizeof(char *) * (size_t)(dst->ncimports + 1));
+            dst->cimports[dst->ncimports++] = src->cimports[i];
+        }
+    }
     for (int i = 0; i < src->nimports; i++) {
         int found = 0;
         for (int j = 0; j < dst->nimports; j++)
@@ -543,6 +593,9 @@ static void free_program_arrays(Program *p) {
     free(p->globals);
     free(p->imports);
     free(p->links);
+    free(p->traits);
+    free(p->impls);
+    free(p->cimports);
     p->fns = NULL;
     p->structs = NULL;
     p->consts = NULL;
@@ -551,6 +604,7 @@ static void free_program_arrays(Program *p) {
     p->imports = NULL;
     p->nfns = p->nstructs = p->nconsts = p->ntests = 0;
     p->nglobals = p->nimports = p->nlinks = 0;
+    p->ntraits = p->nimpls = p->ncimports = 0;
 }
 
 void load_local_imports(Arena *a, Diags *d, Program *prog) {
@@ -576,6 +630,126 @@ typedef struct {
     char *c_code;
 } Compile;
 
+static FnDecl *cimp_find_fn(Program *p, const char *name) {
+    for (int i = 0; i < p->nfns; i++)
+        if (!strcmp(p->fns[i]->name, name)) return p->fns[i];
+    return NULL;
+}
+
+static void cimp_add_fn(Arena *a, Program *p, const char *name, Type *ret,
+                        int nparams, Type **params) {
+    if (cimp_find_fn(p, name)) return;
+    FnDecl *f = (FnDecl *)arena_alloc(a, sizeof(FnDecl));
+    f->name = arena_strdup(a, name);
+    f->cname = arena_strdup(a, name);
+    f->ret = ret;
+    f->nparams = nparams;
+    f->params = (Param *)arena_alloc(
+        a, sizeof(Param) * (size_t)(nparams ? nparams : 1));
+    for (int i = 0; i < nparams; i++) {
+        f->params[i].name = arena_printf(a, "arg%d", i);
+        f->params[i].ty = params[i];
+    }
+    f->is_extern = 1;
+    f->is_cimport = 1;
+    f->path = p->path;
+    p->fns = (FnDecl **)realloc(p->fns,
+                                sizeof(FnDecl *) * (size_t)(p->nfns + 1));
+    p->fns[p->nfns++] = f;
+}
+
+static void cimp_add_const(Arena *a, Program *p, const char *name, Type *ty,
+                           int is_int, int64_t iv, double fv) {
+    for (int i = 0; i < p->nconsts; i++)
+        if (!strcmp(p->consts[i]->name, name)) return;
+    ConstDecl *k = (ConstDecl *)arena_alloc(a, sizeof(ConstDecl));
+    k->name = arena_strdup(a, name);
+    k->ty = ty;
+    k->path = p->path;
+    k->is_cimport = 1;
+    if (is_int) {
+        k->is_const_int = 1;
+        k->ival = iv;
+        k->init = (Expr *)arena_alloc(a, sizeof(Expr));
+        k->init->kind = EX_INT;
+        k->init->ival = iv;
+    } else {
+        k->is_const_float = 1;
+        k->fval = fv;
+        k->init = (Expr *)arena_alloc(a, sizeof(Expr));
+        k->init->kind = EX_FLOAT;
+        k->init->fval = fv;
+    }
+    p->consts = (ConstDecl **)realloc(
+        p->consts, sizeof(ConstDecl *) * (size_t)(p->nconsts + 1));
+    p->consts[p->nconsts++] = k;
+}
+
+void load_cimports(Arena *a, Diags *d, Program *p) {
+    (void)d;
+    Type *i64 = (Type *)arena_alloc(a, sizeof(Type));
+    Type *f64 = (Type *)arena_alloc(a, sizeof(Type));
+    Type *str = (Type *)arena_alloc(a, sizeof(Type));
+    i64->kind = TY_INT;
+    f64->kind = TY_FLOAT;
+    str->kind = TY_CSTR;
+    for (int i = 0; i < p->ncimports; i++) {
+        const char *raw = p->cimports[i];
+        const char *h = raw ? raw : "";
+        char header[256];
+        size_t n = strlen(h);
+        if (n >= 2 && h[0] == '<' && h[n - 1] == '>') {
+            h++;
+            n -= 2;
+        }
+        if (n >= sizeof header) n = sizeof header - 1;
+        memcpy(header, h, n);
+        header[n] = 0;
+        for (size_t k = 0; k < n; k++)
+            if (header[k] == '"' || header[k] == '\n' || header[k] == '\r')
+                header[k] = ' ';
+        if (strstr(header, "math.h")) {
+            Type *fp[2] = {f64, f64};
+            const char *one[] = {"sqrt", "sin", "cos", "tan", "asin", "acos",
+                                 "atan", "exp", "log", "log10", "floor",
+                                 "ceil", "round", "fabs"};
+            for (size_t k = 0; k < sizeof one / sizeof one[0]; k++)
+                cimp_add_fn(a, p, one[k], f64, 1, fp);
+            const char *two[] = {"pow", "fmod", "atan2", "hypot"};
+            for (size_t k = 0; k < sizeof two / sizeof two[0]; k++)
+                cimp_add_fn(a, p, two[k], f64, 2, fp);
+            cimp_add_const(a, p, "M_PI", f64, 0, 0, 3.14159265358979323846);
+            cimp_add_const(a, p, "M_E", f64, 0, 0, 2.71828182845904523536);
+        } else if (strstr(header, "stdlib.h")) {
+            Type *ip[1] = {i64};
+            Type *cp[1] = {str};
+            Type *pp[2] = {str, str};
+            cimp_add_fn(a, p, "abs", i64, 1, ip);
+            cimp_add_fn(a, p, "labs", i64, 1, ip);
+            cimp_add_fn(a, p, "atoi", i64, 1, cp);
+            cimp_add_fn(a, p, "atof", f64, 1, cp);
+            cimp_add_fn(a, p, "getenv", str, 1, cp);
+            Type *vp[1] = {NULL};
+            (void)pp; (void)vp;
+        } else if (strstr(header, "string.h")) {
+            Type *cp[1] = {str};
+            Type *cp2[2] = {str, str};
+            cimp_add_fn(a, p, "strlen", i64, 1, cp);
+            cimp_add_fn(a, p, "strcmp", i64, 2, cp2);
+            cimp_add_fn(a, p, "strcpy", str, 2, cp2);
+            cimp_add_fn(a, p, "strcat", str, 2, cp2);
+        } else if (strstr(header, "unistd.h")) {
+            cimp_add_fn(a, p, "getpid", i64, 0, NULL);
+            Type *ip[1] = {i64};
+            cimp_add_fn(a, p, "sleep", i64, 1, ip);
+        } else if (strstr(header, "stdio.h")) {
+            Type *cp[1] = {str};
+            cimp_add_fn(a, p, "puts", i64, 1, cp);
+            cimp_add_fn(a, p, "getchar", i64, 0, NULL);
+        }
+    }
+}
+
 static int compile_file_mode(const char *path, Compile *out, int want_code,
                              int with_imports, int test_mode, int fuzz_iterations) {
     memset(out, 0, sizeof *out);
@@ -591,6 +765,7 @@ static int compile_file_mode(const char *path, Compile *out, int want_code,
     free(src);
     if (with_imports && out->diags.errors == 0)
         load_local_imports(&out->arena, &out->diags, out->prog);
+    if (out->diags.errors == 0) load_cimports(&out->arena, &out->diags, out->prog);
     if (out->diags.errors == 0) check_program(&out->arena, &out->diags, out->prog);
     if (want_code && out->diags.errors == 0) {
         if (test_mode)
@@ -630,7 +805,9 @@ static int cmd_verify_file(const char *path, int ai_json, int prove) {
 static int cmd_build_mode(const char *path, const char *outpath, int release,
                           int asan, int ubsan, int test_mode, int fuzz_iterations) {
     if (!target_valid()) {
-        fprintf(stderr, "lyn: unknown target `%s` (expected native or wasm32-wasi)\n", g_target);
+        fprintf(stderr,
+                "lyn: unknown target `%s` (expected native, wasm32-wasi, or windows-x86_64)\n",
+                g_target);
         return 1;
     }
     if (g_offline && pkg_verify_offline() != 0) return 1;
@@ -696,6 +873,16 @@ static int cmd_build_mode(const char *path, const char *outpath, int release,
         fprintf(stderr, "lyn: target %s requires clang with wasi-libc\n", g_target);
         return 1;
     }
+    if (target_is_windows()) {
+        char wincc[PATH_MAX];
+        if (!find_in_path("x86_64-w64-mingw32-gcc", wincc, sizeof wincc)) {
+            fprintf(stderr,
+                    "lyn: target %s requires x86_64-w64-mingw32-gcc on PATH\n",
+                    g_target);
+            return 1;
+        }
+        cc = wincc;
+    }
     char objs[4096];
     if (build_runtime_objects(rt_dir, srcdir, cc, asan, ubsan, objs, sizeof objs) != 0) {
         fprintf(stderr, "lyn: runtime compilation failed\n");
@@ -713,9 +900,9 @@ static int cmd_build_mode(const char *path, const char *outpath, int release,
                       : asan ? "-fsanitize=address -g "
                       : ubsan ? "-fsanitize=undefined -g " : "";
 #if defined(__APPLE__)
-    const char *curl_libs = curl_available() ? " -lcurl" : "";
+    const char *curl_libs = (!g_static && curl_available()) ? " -lcurl" : "";
 #else
-    const char *curl_libs = curl_available() ? " -lcurl -lssl -lcrypto" : "";
+    const char *curl_libs = (!g_static && curl_available()) ? " -lcurl -lssl -lcrypto" : "";
 #endif
     Buf ffi_libs;
     buf_init(&ffi_libs);
@@ -733,9 +920,10 @@ static int cmd_build_mode(const char *path, const char *outpath, int release,
                  cc, rt_dir, srcdir ? "-I " : "", srcdir ? srcdir : "", cpath,
                  objs, out, ffi_libs.data ? ffi_libs.data : "");
     } else {
-        snprintf(cmd, sizeof cmd, "%s -std=c11 -D_GNU_SOURCE %s%s -I %s %s%s %s %s -o %s "
+        snprintf(cmd, sizeof cmd, "%s -std=c11 -D_GNU_SOURCE %s%s%s -I %s %s%s %s %s -o %s "
                                   "-lpthread -lm%s%s",
-                 cc, release ? "-O2 -s " : "-O1 -g ", san,
+                 cc, release ? "-O2 -s " : "-O1 -g ", g_static ? "-static " : "",
+                 san,
                  rt_dir, srcdir ? "-I " : "", srcdir ? srcdir : "", cpath, objs, out,
                  curl_libs, ffi_libs.data ? ffi_libs.data : "");
     }
@@ -825,7 +1013,9 @@ static int run_wasm_file(const char *path, int argc, char **argv, int asan, int 
 
 static int cmd_run(const char *path, int argc, char **argv, int asan, int ubsan) {
     if (!target_valid()) {
-        fprintf(stderr, "lyn: unknown target `%s` (expected native or wasm32-wasi)\n", g_target);
+        fprintf(stderr,
+                "lyn: unknown target `%s` (expected native, wasm32-wasi, or windows-x86_64)\n",
+                g_target);
         return 1;
     }
     if (target_is_wasm()) return run_wasm_file(path, argc, argv, asan, ubsan);
@@ -981,6 +1171,25 @@ static const char *INIT_AGENTS_A =
     "* ARC is automatic: do not think about ownership, just never rely on\n"
     "  aliasing a value after its scope ends (you cannot express that anyway).\n"
     "\n"
+    "## Traits and dynamic dispatch\n"
+    "\n"
+    "```lyn\n"
+    "trait Store {\n"
+    "    fn get(self, key: str) -> str requires key != \"\"\n"
+    "}\n"
+    "impl Store for FileStore {\n"
+    "    fn get(self, key: str) -> str { return self.root + key }\n"
+    "}\n"
+    "fn load<S: Store>(store: S) -> str { return store.get(\"k\") }\n"
+    "let backend: dyn Store = FileStore { root: \"/data/\" }\n"
+    "```\n"
+    "\n"
+    "A trait is a set of method signatures; an `impl Trait for Type` block\n"
+    "provides them. Trait contracts are inherited by every implementation.\n"
+    "`dyn Trait` values use an ARC-managed vtable; concrete receivers dispatch\n"
+    "statically and generic `T: Trait` parameters dispatch through the same\n"
+    "vtable. Method bodies use `self` and fields normally.\n"
+    "\n"
     "## Modules\n"
     "\n"
     "`import util` loads `util.lyn` relative to the importing file (also tries\n"
@@ -1115,9 +1324,13 @@ static int cmd_doc(int ai) {
            ai ? "token-efficient AI agent" : "compact");
     printf("TYPES      int float str bool void List<T> Map<K,V> Option<T> Result<T> Json Db\n");
     printf("           Channel<T> Task HttpServer HttpRequest HttpResponse cstr ptr null + structs\n");
-    printf("DECL       import std.io | import util | const N: int = 1\n");
+    printf("           dyn Trait (ARC vtable)  T in fn<T: Trait> (bounded generic)\n");
+    printf("DECL       import std.io | import util | @cimport(\"math.h\") | const N: int = 1\n");
     printf("           struct S { f: T = default  invariant expr }\n");
+    printf("           trait T { fn m(self, a: T) -> U requires C }\n");
+    printf("           impl T for S { fn m(self, a: T) -> U requires C { ... } }\n");
     printf("           fn f(a: T) -> U requires C ensures C { ... }\n");
+    printf("           fn f<T: Trait>(x: T) -> U { ... }  // generic dispatch\n");
     printf("           @link(\"m\") extern \"C\" fn libc_fn(s: cstr) -> int requires s != null\n");
     printf("           test \"name\" { assert(c)  assert_eq(a, b) }\n");
     printf("STMT       let x = e | let mut x: T = e | x = e | x += e | if/else | while |\n");
@@ -1132,6 +1345,7 @@ static int cmd_doc(int ai) {
     printf("           route handlers: srv.get(\"/x\", |req: Request| http.text(200, \"ok\"))\n");
     printf("FFI        @link(\"m\") extern \"C\" fn cos(x: float) -> float\n");
     printf("           cstr/ptr/null; str->cstr at calls; cstr->str on return; requires checked first\n");
+    printf("           @cimport(\"math.h\") binds sqrt/pow/M_PI; stdlib/string/unistd/stdio helpers\n");
     printf("MODULES    import util -> util.lyn beside the file (or src/util.lyn, app.util)\n");
     printf("           declarations merge into one namespace; duplicate names -> E3009\n");
     printf("CONTRACT   requires (caller)  ensures (callee, binds result)  old(x)  invariant\n");
@@ -1140,9 +1354,11 @@ static int cmd_doc(int ai) {
     printf("            Task.join()->Result<T>; Mutex<T> lock/unlock/with_lock\n");
     printf("RATE       srv.rate_limit(prefix, max_requests, window_sec) -> 429 + Retry-After\n");
     printf("TARGETS    native (default) | wasm32-wasi (clang + wasi-libc; core runtime)\n");
+    printf("           windows-x86_64 (mingw-w64; --emit-c works without the cross compiler)\n");
+    printf("BIND       --static links libc statically; curl/TLS is omitted for zero deps\n");
     printf("CLI        lyn init P | lyn run F [--target wasm32-wasi]\n");
-    printf("           lyn build F -o B --release [--offline] [--target wasm32-wasi]\n");
-    printf("           lyn build F --emit-c out.c  (inspect generated C99)\n");
+    printf("           lyn build F -o B --release [--offline] [--static] [--target wasm32-wasi|windows-x86_64]\n");
+    printf("           lyn build F --emit-c out.c [--no-line-directives] (inspect C99)\n");
     printf("           lyn build F --test [--fuzz N] | lyn test [path] [--fuzz N] [--asan]\n");
     printf("           lyn verify <F|dir> --ai-json [--prove] | lyn add URL[@tag] | lyn fetch\n");
     printf("           lyn update [--check] [--version TAG] | lyn upgrade\n");
@@ -2537,7 +2753,9 @@ int main(int argc, char **argv) {
             else if (!strcmp(argv[i], "--asan")) asan = 1;
             else if (!strcmp(argv[i], "--ubsan")) ubsan = 1;
             else if (!strcmp(argv[i], "--offline")) g_offline = 1;
+            else if (!strcmp(argv[i], "--static")) g_static = 1;
             else if (!strcmp(argv[i], "--prove")) g_prove = 1;
+            else if (!strcmp(argv[i], "--no-line-directives")) lyn_line_directives = 0;
             else if (!strcmp(argv[i], "--target") && i + 1 < argc) g_target = argv[++i];
             else if (!strcmp(argv[i], "--emit-c") && i + 1 < argc) g_emit_c = argv[++i];
             else if (!strcmp(argv[i], "--test")) {
@@ -2566,6 +2784,7 @@ int main(int argc, char **argv) {
             if (!strcmp(argv[i], "--asan")) asan = 1;
             else if (!strcmp(argv[i], "--ubsan")) ubsan = 1;
             else if (!strcmp(argv[i], "--prove")) g_prove = 1;
+            else if (!strcmp(argv[i], "--no-line-directives")) lyn_line_directives = 0;
             else if (!strcmp(argv[i], "--target") && i + 1 < argc) g_target = argv[++i];
         }
         int nargs = sep < argc ? argc - sep - 1 : 0;

@@ -12,7 +12,7 @@ RUN make -j"$(nproc)" && strip lyn
 
 FROM alpine:3.20
 LABEL org.opencontainers.image.title="lyn-sandbox" \
-      org.opencontainers.image.version="1.2.0" \
+      org.opencontainers.image.version="1.3.0" \
       org.opencontainers.image.source="https://github.com/Exelyn-Research/lyn-lang"
 RUN apk add --no-cache gcc musl-dev binutils libgcc make git curl-dev openssl-dev zlib-dev z3
 COPY --from=build /src/lyn /usr/local/bin/lyn

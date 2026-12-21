@@ -1,0 +1,26 @@
+// MODE: run
+// EXIT: 3
+// STDERR_CONTAINS: contract violation
+import std.io
+
+struct FileStore {
+    name: str
+}
+
+trait StorageBackend {
+    fn put(self, key: str, val: str) -> bool
+        requires key != ""
+}
+
+impl StorageBackend for FileStore {
+    fn put(self, key: str, val: str) -> bool {
+        return true
+    }
+}
+
+fn main() -> int {
+    let s = FileStore { name: "x" }
+    let d: dyn StorageBackend = s
+    io.println(d.put("", "b"))
+    return 0
+}

@@ -17,7 +17,8 @@ static const Kw KEYWORDS[] = {
     {"requires", TK_REQUIRES}, {"ensures", TK_ENSURES},
     {"invariant", TK_INVARIANT}, {"true", TK_TRUE},   {"false", TK_FALSE},
     {"none", TK_NONE},     {"extern", TK_EXTERN},     {"null", TK_NULL},       {"as", TK_AS},
-    {"test", TK_TEST},     {NULL, TK_EOF}};
+    {"test", TK_TEST},     {"trait", TK_TRAIT},     {"impl", TK_IMPL},
+    {"dyn", TK_DYN},       {NULL, TK_EOF}};
 
 void lexer_init(Lexer *lx, Arena *a, Diags *d, const char *path,
                 const char *src, size_t len, int line, int col) {

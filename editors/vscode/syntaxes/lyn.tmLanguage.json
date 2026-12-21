@@ -2,17 +2,37 @@
   "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
   "name": "Lyn",
   "scopeName": "source.lyn",
-  "fileTypes": ["lyn"],
+  "fileTypes": [
+    "lyn"
+  ],
   "patterns": [
-    { "include": "#comments" },
-    { "include": "#strings" },
-    { "include": "#numbers" },
-    { "include": "#contracts" },
-    { "include": "#keywords" },
-    { "include": "#types" },
-    { "include": "#constants" },
-    { "include": "#operators" },
-    { "include": "#punctuation" }
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#contracts"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#types"
+    },
+    {
+      "include": "#constants"
+    },
+    {
+      "include": "#operators"
+    },
+    {
+      "include": "#punctuation"
+    }
   ],
   "repository": {
     "comments": {
@@ -71,11 +91,11 @@
       "patterns": [
         {
           "name": "entity.name.function.decorator.lyn",
-          "match": "@link\\b"
+          "match": "@(link|cimport)\\b"
         },
         {
           "name": "keyword.declaration.lyn",
-          "match": "\\b(fn|let|mut|struct|const|import|extern|as)\\b"
+          "match": "\\b(fn|let|mut|struct|trait|impl|const|import|extern|as)\\b"
         },
         {
           "name": "keyword.control.lyn",
@@ -87,7 +107,7 @@
       "patterns": [
         {
           "name": "storage.type.lyn",
-          "match": "\\b(int|float|str|bool|void|List|Map|Option|Result|Json|Db|HttpServer|HttpRequest|HttpResponse|Request|Response|cstr|ptr|Ptr)\\b"
+          "match": "\\b(int|float|str|bool|void|List|Map|Option|Result|Json|Db|HttpServer|HttpRequest|HttpResponse|Request|Response|cstr|ptr|Ptr|dyn)\\b"
         },
         {
           "name": "entity.name.type.lyn",

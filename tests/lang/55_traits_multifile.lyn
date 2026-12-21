@@ -1,0 +1,12 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: 7
+import std.io
+import traits_support
+
+fn main() -> int {
+    let s = Counter { value: 3 }
+    let d: dyn Addable = s
+    io.println(d.add(4))
+    return 0
+}

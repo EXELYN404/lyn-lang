@@ -171,6 +171,53 @@ def verify_directory_regression():
     return problems
 
 
+def release_features_regression():
+    """Source mapping, C imports, static linking, and Windows C emission."""
+    work = os.path.join(ROOT, ".build", "release-features")
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work)
+    src = os.path.join(work, "main.lyn")
+    with open(src, "w", encoding="utf-8") as fh:
+        fh.write("import std.io\n@cimport(\"math.h\")\n\n"
+                 "fn main() -> int {\n"
+                 "    io.println(sqrt(81.0))\n"
+                 "    return 0\n}\n")
+    problems = []
+    mapped = os.path.join(work, "mapped.c")
+    p = subprocess.run([LYN, "build", src, "--emit-c", mapped],
+                       capture_output=True, text=True)
+    if p.returncode != 0:
+        problems.append("mapped C emission failed: %s" % p.stderr[:300])
+    else:
+        text = open(mapped, encoding="utf-8").read()
+        if "#line " not in text:
+            problems.append("generated C has no #line source mapping")
+        if "#include <math.h>" not in text:
+            problems.append("generated C does not include a @cimport header")
+    plain = os.path.join(work, "plain.c")
+    p = subprocess.run([LYN, "build", src, "--emit-c", plain,
+                        "--no-line-directives"], capture_output=True, text=True)
+    if p.returncode != 0:
+        problems.append("no-line-directives emission failed: %s" % p.stderr[:300])
+    elif "#line " in open(plain, encoding="utf-8").read():
+        problems.append("--no-line-directives still emitted #line")
+    win = os.path.join(work, "win.c")
+    p = subprocess.run([LYN, "build", src, "--target", "windows-x86_64",
+                        "--emit-c", win], capture_output=True, text=True)
+    if p.returncode != 0 or not os.path.isfile(win):
+        problems.append("windows-x86_64 C emission failed: %s" % p.stderr[:300])
+    static_bin = os.path.join(work, "static-app")
+    p = subprocess.run([LYN, "build", src, "-o", static_bin, "--release",
+                        "--static"], capture_output=True, text=True)
+    if p.returncode != 0:
+        problems.append("static build failed: %s" % p.stderr[:400])
+    else:
+        r = subprocess.run([static_bin], capture_output=True, text=True)
+        if r.returncode != 0 or r.stdout.strip() != "9.0":
+            problems.append("static binary output mismatch: %r" % r.stdout)
+    return problems
+
+
 def main():
     only = sys.argv[1] if len(sys.argv) > 1 else None
     files = sorted(f for f in os.listdir(TESTDIR) if f.endswith(".lyn"))
@@ -196,6 +243,15 @@ def main():
     else:
         passed += 1
         print("ok   directory verification")
+    feature_problems = release_features_regression()
+    if feature_problems:
+        failed += 1
+        print("FAIL release features")
+        for problem in feature_problems:
+            print("     - %s" % problem)
+    else:
+        passed += 1
+        print("ok   release features")
     print("\n%d passed, %d failed, %d total" % (passed, failed, passed + failed))
     return 1 if failed else 0
 

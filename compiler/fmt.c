@@ -49,6 +49,15 @@ static void fmt_type(Arena *a, Buf *out, Type *t) {
             buf_puts(out, ">");
             break;
         }
+        case TY_DYN: {
+            if (t->is_generic) {
+                buf_puts(out, t->generic_name ? t->generic_name : (t->name ? t->name : "?"));
+                break;
+            }
+            buf_puts(out, "dyn ");
+            buf_puts(out, t->tr ? t->tr->name : (t->name ? t->name : "?"));
+            break;
+        }
         default: buf_puts(out, type_name(t)); break;
     }
     (void)a;
@@ -371,14 +380,70 @@ static void fmt_stmt(Arena *a, Buf *out, Stmt *s, int ind) {
     }
 }
 
+static void fmt_fn_decl(Arena *a, Buf *out, FnDecl *f, int ind) {
+    indent_to(out, ind);
+    if (f->is_extern) buf_puts(out, "extern \"C\" ");
+    buf_printf(out, "fn %s", f->name);
+    if (f->type_param)
+        buf_printf(out, "<%s: %s>", f->type_param,
+                   f->type_bound ? f->type_bound : "?");
+    buf_putc(out, '(');
+    for (int k = 0; k < f->nparams; k++) {
+        if (k) buf_puts(out, ", ");
+        if (f->params[k].is_self) {
+            buf_puts(out, "self");
+            continue;
+        }
+        buf_printf(out, "%s: ", f->params[k].name);
+        fmt_type(a, out, f->params[k].ty);
+    }
+    buf_putc(out, ')');
+    if (f->ret && f->ret->kind != TY_VOID) {
+        buf_puts(out, " -> ");
+        fmt_type(a, out, f->ret);
+    }
+    buf_putc(out, '\n');
+    int shown_reqs = f->nreqs - f->inherited_reqs;
+    if (shown_reqs < 0) shown_reqs = 0;
+    for (int k = 0; k < shown_reqs; k++) {
+        indent_to(out, ind + 1);
+        buf_puts(out, "requires ");
+        fmt_expr(a, out, f->reqs[k]);
+        buf_putc(out, '\n');
+    }
+    int shown_ens = f->nens - f->inherited_ens;
+    if (shown_ens < 0) shown_ens = 0;
+    for (int k = 0; k < shown_ens; k++) {
+        indent_to(out, ind + 1);
+        buf_puts(out, "ensures ");
+        fmt_expr(a, out, f->ens[k]);
+        buf_putc(out, '\n');
+    }
+    if (f->is_trait_sig) return;
+    if (f->is_extern || !f->body) {
+        buf_putc(out, '\n');
+        return;
+    }
+    indent_to(out, ind);
+    buf_puts(out, "{\n");
+    for (int k = 0; k < f->body->nstmts; k++)
+        fmt_stmt(a, out, f->body->stmts[k], ind + 1);
+    indent_to(out, ind);
+    buf_puts(out, "}\n\n");
+}
+
 void fmt_program(Arena *a, Program *p, Buf *out) {
     for (int i = 0; i < p->nlinks; i++)
         buf_printf(out, "@link(\"%s\")\n", p->links[i]);
     if (p->nlinks) buf_putc(out, '\n');
+    for (int i = 0; i < p->ncimports; i++)
+        buf_printf(out, "@cimport(\"%s\")\n", p->cimports[i]);
+    if (p->ncimports) buf_putc(out, '\n');
     for (int i = 0; i < p->nimports; i++) buf_printf(out, "import %s\n", p->imports[i]);
     if (p->nimports) buf_putc(out, '\n');
     for (int i = 0; i < p->nconsts; i++) {
         ConstDecl *k = p->consts[i];
+        if (k->is_cimport) continue;
         buf_printf(out, "const %s: ", k->name);
         fmt_type(a, out, k->ty);
         buf_puts(out, " = ");
@@ -404,39 +469,24 @@ void fmt_program(Arena *a, Program *p, Buf *out) {
         }
         buf_puts(out, "}\n\n");
     }
+    for (int i = 0; i < p->ntraits; i++) {
+        TraitDecl *tr = p->traits[i];
+        buf_printf(out, "trait %s {\n", tr->name);
+        for (int k = 0; k < tr->nmethods; k++)
+            fmt_fn_decl(a, out, tr->methods[k], 1);
+        buf_puts(out, "}\n\n");
+    }
+    for (int i = 0; i < p->nimpls; i++) {
+        ImplDecl *im = p->impls[i];
+        buf_printf(out, "impl %s for %s {\n", im->trait_name, im->type_name);
+        for (int k = 0; k < im->nmethods; k++)
+            fmt_fn_decl(a, out, im->methods[k], 1);
+        buf_puts(out, "}\n\n");
+    }
     for (int i = 0; i < p->nfns; i++) {
         FnDecl *f = p->fns[i];
-        buf_printf(out, "%sfn %s(", f->is_extern ? "extern \"C\" " : "", f->name);
-        for (int k = 0; k < f->nparams; k++) {
-            if (k) buf_puts(out, ", ");
-            buf_printf(out, "%s: ", f->params[k].name);
-            fmt_type(a, out, f->params[k].ty);
-        }
-        buf_puts(out, ")");
-        if (f->ret && f->ret->kind != TY_VOID) {
-            buf_puts(out, " -> ");
-            fmt_type(a, out, f->ret);
-        }
-        buf_putc(out, '\n');
-        for (int k = 0; k < f->nreqs; k++) {
-            buf_puts(out, "    requires ");
-            fmt_expr(a, out, f->reqs[k]);
-            buf_putc(out, '\n');
-        }
-        for (int k = 0; k < f->nens; k++) {
-            buf_puts(out, "    ensures ");
-            fmt_expr(a, out, f->ens[k]);
-            buf_putc(out, '\n');
-        }
-        if (f->is_extern) {
-            buf_puts(out, "\n\n");
-            continue;
-        }
-        buf_puts(out, "{\n");
-        if (f->body)
-            for (int k = 0; k < f->body->nstmts; k++)
-                fmt_stmt(a, out, f->body->stmts[k], 1);
-        buf_puts(out, "}\n\n");
+        if (f->is_impl || f->is_cimport) continue;
+        fmt_fn_decl(a, out, f, 0);
     }
     for (int i = 0; i < p->ntests; i++) {
         TestDecl *t = p->tests[i];

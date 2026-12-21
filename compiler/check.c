@@ -45,6 +45,9 @@ int type_eq(Type *a, Type *b) {
         case TY_STRUCT:
             if (a->st && b->st) return a->st == b->st;
             return a->name && b->name && strcmp(a->name, b->name) == 0;
+        case TY_DYN:
+            if (a->tr && b->tr) return a->tr == b->tr;
+            return a->name && b->name && strcmp(a->name, b->name) == 0;
         default: return 1;
     }
 }
@@ -68,7 +71,8 @@ int type_is_ref(Type *t) {
         case TY_MUTEX:
         case TY_PROCESS:
         case TY_REGEX:
-        case TY_WEBSOCKET: return 1;
+        case TY_WEBSOCKET:
+        case TY_DYN: return 1;
         default: return 0;
     }
 }
@@ -116,6 +120,7 @@ const char *type_name(Type *t) {
         case TY_PTR: return t->a ? "Ptr" : "ptr";
         case TY_NULL: return "null";
         case TY_ANY: return "any";
+        case TY_DYN: return t->name ? t->name : "dyn";
         default: return t->name ? t->name : "?";
     }
 }
@@ -202,9 +207,34 @@ static StructDecl *find_struct(Program *p, const char *name) {
     return NULL;
 }
 
+static TraitDecl *find_trait(Program *p, const char *name) {
+    for (int i = 0; i < p->ntraits; i++)
+        if (strcmp(p->traits[i]->name, name) == 0) return p->traits[i];
+    return NULL;
+}
+
+static FnDecl *find_trait_method(TraitDecl *tr, const char *name) {
+    if (!tr) return NULL;
+    for (int i = 0; i < tr->nmethods; i++)
+        if (strcmp(tr->methods[i]->name, name) == 0) return tr->methods[i];
+    return NULL;
+}
+
+static FnDecl *find_impl_method(Program *p, StructDecl *st, const char *name) {
+    if (!st) return NULL;
+    for (int i = 0; i < p->nimpls; i++) {
+        ImplDecl *im = p->impls[i];
+        if (im->st != st) continue;
+        for (int k = 0; k < im->nmethods; k++)
+            if (strcmp(im->methods[k]->name, name) == 0) return im->methods[k];
+    }
+    return NULL;
+}
+
 static FnDecl *find_fn(Program *p, const char *name) {
     for (int i = 0; i < p->nfns; i++)
-        if (strcmp(p->fns[i]->name, name) == 0) return p->fns[i];
+        if (!p->fns[i]->is_impl && strcmp(p->fns[i]->name, name) == 0)
+            return p->fns[i];
     return NULL;
 }
 
@@ -223,6 +253,17 @@ static FieldDecl *find_field(StructDecl *s, const char *name) {
 static Type *chk_type(Ck *c, Type *t, int line, int col) {
     if (!t) return ty_new(c->a, TY_VOID);
     switch (t->kind) {
+        case TY_DYN: {
+            TraitDecl *tr = find_trait(c->p, t->name);
+            if (!tr) {
+                ck_err_at(c, line, col, "E3002", "unknown_type",
+                          arena_printf(c->a, "unknown trait `%s`", t->name),
+                          "declare the trait or use a concrete type", t->name, NULL);
+                return ty_new(c->a, TY_ERR);
+            }
+            t->tr = tr;
+            return t;
+        }
         case TY_STRUCT: {
             StructDecl *s = find_struct(c->p, t->name);
             if (!s) {
@@ -276,6 +317,31 @@ static int assignable(Type *dst, Type *src) {
     if (dst->kind == TY_CSTR && src->kind == TY_STR) return 1;
     if (dst->kind == TY_STR && src->kind == TY_CSTR) return 1;
     if (dst->kind == TY_PTR && src->kind == TY_PTR) return 1;
+    if (dst->kind == TY_DYN && src->kind == TY_STRUCT) return 1;
+    if (dst->kind == TY_DYN && src->kind == TY_DYN) {
+        if (dst->tr && src->tr) return dst->tr == src->tr;
+        return dst->name && src->name && !strcmp(dst->name, src->name);
+    }
+    return 0;
+}
+
+
+static int impl_exists(Program *p, TraitDecl *tr, StructDecl *st) {
+    if (!tr || !st) return 0;
+    for (int i = 0; i < p->nimpls; i++)
+        if (p->impls[i]->tr == tr && p->impls[i]->st == st) return 1;
+    return 0;
+}
+
+static int dyn_impl_ok(Ck *c, Type *dst, Type *src, Expr *where) {
+    if (!dst || !src || dst->kind != TY_DYN || src->kind != TY_STRUCT ||
+        !src->st || !dst->tr)
+        return 1;
+    if (impl_exists(c->p, dst->tr, src->st)) return 1;
+    ck_err(c, where, "E3005", "missing_impl",
+           arena_printf(c->a, "`%s` does not implement trait `%s`", src->st->name,
+                        dst->tr->name),
+           "add an `impl` block for the trait", dst->tr->name);
     return 0;
 }
 
@@ -823,6 +889,22 @@ static Type *chk_method(Ck *c, Expr *e) {
     Type *strt = ty_new(c->a, TY_STR);
     Type *voidt = ty_new(c->a, TY_VOID);
     Type *out = NULL;
+    if (recv->kind == TY_STRUCT && recv->st) {
+        FnDecl *impl = find_impl_method(c->p, recv->st, m);
+        if (impl) {
+            e->callee = impl;
+            e->owned = 1;
+            return impl->ret ? impl->ret : ty_new(c->a, TY_VOID);
+        }
+    }
+    if (recv->kind == TY_DYN) {
+        FnDecl *tm = find_trait_method(recv->tr, m);
+        if (tm) {
+            e->trait_method = tm;
+            e->owned = 1;
+            return tm->ret ? tm->ret : ty_new(c->a, TY_VOID);
+        }
+    }
     if (recv->kind == TY_STR) {
         if (!strcmp(m, "len") || !strcmp(m, "index_of")) out = intt;
         else if (!strcmp(m, "upper") || !strcmp(m, "lower") ||
@@ -1208,6 +1290,8 @@ static Type *chk_call(Ck *c, Expr *e) {
                                     type_repr(c, fn->params[i].ty),
                                     type_repr(c, at)),
                        NULL, fn->name);
+            if (i < fn->nparams)
+                dyn_impl_ok(c, fn->params[i].ty, at, e->args[i]);
         }
         check_call_contracts(c, e, fn);
         e->owned = 1;
@@ -1442,6 +1526,8 @@ static void chk_assign(Ck *c, Stmt *s) {
                    arena_printf(c->a, "cannot assign `%s` to `%s`", type_repr(c, val),
                                 type_repr(c, target)),
                    NULL, NULL);
+        else
+            dyn_impl_ok(c, target, val, s->value);
         return;
     }
     if (!type_is_num(target) && !(target->kind == TY_STR && !strcmp(s->op, "+=")))
@@ -1483,6 +1569,8 @@ static void chk_stmt(Ck *c, Stmt *s) {
                                        "`%s` is declared `%s` but initialised with `%s`",
                                        s->name, type_repr(c, ty), type_repr(c, init)),
                           NULL, s->name, NULL);
+            } else if (init) {
+                dyn_impl_ok(c, ty, init, s->value);
             }
             s->ty = ty;
             if (scope_lookup_local(c->scope, s->name))
@@ -1628,6 +1716,8 @@ static void chk_stmt(Ck *c, Stmt *s) {
                                         c->fn->name, type_repr(c, want),
                                         type_repr(c, ret)),
                            NULL, c->fn->name);
+                else if (ret)
+                    dyn_impl_ok(c, want, ret, s->ret);
             }
             break;
         }
@@ -1734,6 +1824,91 @@ void check_program(Arena *a, Diags *d, Program *p) {
         }
         c.scope = NULL;
     }
+
+    for (int i = 0; i < p->ntraits; i++) {
+        TraitDecl *tr = p->traits[i];
+        for (int k = 0; k < tr->nmethods; k++) {
+            FnDecl *m = tr->methods[k];
+            for (int j = 0; j < m->nparams; j++) {
+                if (m->params[j].is_self)
+                    m->params[j].ty = ty_new(a, TY_DYN), m->params[j].ty->name = tr->name,
+                    m->params[j].ty->tr = tr;
+                else
+                    m->params[j].ty = chk_type(&c, m->params[j].ty, m->params[j].line, 1);
+            }
+            m->ret = chk_type(&c, m->ret, m->line, m->col);
+        }
+    }
+    for (int i = 0; i < p->nimpls; i++) {
+        ImplDecl *im = p->impls[i];
+        im->tr = find_trait(p, im->trait_name);
+        im->st = find_struct(p, im->type_name);
+        if (!im->tr)
+            ck_err_at(&c, im->line, im->col, "E3002", "unknown_type",
+                      arena_printf(a, "unknown trait `%s`", im->trait_name), NULL,
+                      im->trait_name, NULL);
+        if (!im->st)
+            ck_err_at(&c, im->line, im->col, "E3002", "unknown_type",
+                      arena_printf(a, "unknown type `%s`", im->type_name), NULL,
+                      im->type_name, NULL);
+        if (im->tr) {
+            for (int t = 0; t < im->tr->nmethods; t++) {
+                FnDecl *want = im->tr->methods[t];
+                int found = 0;
+                for (int k = 0; k < im->nmethods; k++)
+                    if (!strcmp(im->methods[k]->name, want->name)) found = 1;
+                if (!found)
+                    ck_err_at(&c, im->line, im->col, "E3006", "missing_method",
+                              arena_printf(a, "`impl %s for %s` is missing `%s`",
+                                           im->trait_name, im->type_name, want->name),
+                              "implement every trait method", want->name, NULL);
+            }
+        }
+        for (int k = 0; k < im->nmethods; k++) {
+            FnDecl *m = im->methods[k];
+            m->trait_name = im->trait_name;
+            m->impl_type = im->type_name;
+            m->cname = arena_printf(a, "%s__%s__%s", im->trait_name,
+                                    im->type_name, m->name);
+            for (int j = 0; j < m->nparams; j++)
+                if (m->params[j].is_self)
+                    m->params[j].ty = type_named(a, p, im->type_name);
+            FnDecl *tm = find_trait_method(im->tr, m->name);
+            if (!tm && im->tr)
+                ck_err_at(&c, m->line, m->col, "E3006", "unknown_method",
+                          arena_printf(a, "trait `%s` has no method `%s`",
+                                       im->tr->name, m->name),
+                          NULL, m->name, NULL);
+            if (tm) {
+                m->vtable_index = tm->vtable_index;
+                int nr = m->nreqs + tm->nreqs;
+                if (nr) {
+                    Expr **r = (Expr **)arena_alloc(
+                        a, sizeof(Expr *) * (size_t)nr);
+                    memcpy(r, m->reqs, sizeof(Expr *) * (size_t)m->nreqs);
+                    memcpy(r + m->nreqs, tm->reqs,
+                           sizeof(Expr *) * (size_t)tm->nreqs);
+                    m->reqs = r;
+                    m->nreqs = nr;
+                    m->inherited_reqs = tm->nreqs;
+                }
+                int ne = m->nens + tm->nens;
+                if (ne) {
+                    Expr **e = (Expr **)arena_alloc(
+                        a, sizeof(Expr *) * (size_t)ne);
+                    memcpy(e, m->ens, sizeof(Expr *) * (size_t)m->nens);
+                    memcpy(e + m->nens, tm->ens,
+                           sizeof(Expr *) * (size_t)tm->nens);
+                    m->ens = e;
+                    m->nens = ne;
+                    m->inherited_ens = tm->nens;
+                }
+            }
+        }
+    }
+    for (int i = 0; i < p->ntraits; i++)
+        for (int k = 0; k < p->traits[i]->nmethods; k++)
+            p->traits[i]->methods[k]->vtable_index = k;
 
     for (int i = 0; i < p->nfns; i++) {
         FnDecl *f = p->fns[i];

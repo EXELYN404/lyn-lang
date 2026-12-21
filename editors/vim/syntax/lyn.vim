@@ -3,14 +3,14 @@ if exists("b:current_syntax")
   finish
 endif
 
-syntax keyword lynKeyword fn let mut struct const import extern as
+syntax keyword lynKeyword fn let mut struct trait impl const import extern as dyn
 syntax keyword lynControl if else while for in match return break continue
 syntax keyword lynContract requires ensures invariant old result
 syntax keyword lynType int float str bool void List Map Option Result Json Db
 syntax keyword lynType HttpServer HttpRequest HttpResponse Request Response cstr ptr Ptr
 syntax keyword lynBoolean true false
 syntax keyword lynConstant none some ok err null
-syntax match lynDecorator /@link\>/
+syntax match lynDecorator /@\(link\|cimport\)\>/
 
 syntax match lynNumber /\<0x[0-9A-Fa-f_]\+\>/
 syntax match lynNumber /\<0b[01_]\+\>/

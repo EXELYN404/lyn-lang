@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define LYN_VERSION "1.2.0"
+#define LYN_VERSION "1.3.0"
 
 /* ------------------------------------------------------------- arena ---- */
 typedef struct ArenaBlock {
@@ -101,6 +101,9 @@ typedef enum {
     TK_NULL,
     TK_AS,
     TK_TEST,
+    TK_TRAIT,
+    TK_IMPL,
+    TK_DYN,
     /* punctuation */
     TK_LPAREN,
     TK_RPAREN,
@@ -191,8 +194,11 @@ typedef enum {
     TY_CSTR,
     TY_PTR,
     TY_NULL,
-    TY_ANY
+    TY_ANY,
+    TY_DYN
 } TypeKind;
+
+typedef struct TraitDecl TraitDecl;
 
 typedef struct Type Type;
 struct Type {
@@ -202,6 +208,9 @@ struct Type {
     int nparams;
     const char *name;
     struct StructDecl *st;
+    TraitDecl *tr;
+    int is_generic;
+    const char *generic_name;
 };
 
 /* ---------------------------------------------------------------- ast ---- */
@@ -301,6 +310,7 @@ struct Expr {
     int proven;       /* SMT proved this division cannot trap */
     Type *generic;    /* explicit generic argument, e.g. chan<T> */
     const char *c_override; /* pre-materialised C expression (codegen) */
+    struct FnDecl *trait_method; /* dynamic trait dispatch target */
 };
 
 enum StmtKind {
@@ -355,6 +365,7 @@ typedef struct Param {
     const char *name;
     Type *ty;
     int line;
+    int is_self;
 } Param;
 
 typedef struct FieldDecl {
@@ -389,6 +400,17 @@ typedef struct FnDecl {
     int has_result_binding;
     const char *path;
     const char *cname; /* optional package-namespaced C symbol */
+    int is_trait_sig;
+    int is_impl;
+    const char *trait_name;
+    const char *impl_type;
+    const char *type_param;
+    const char *type_bound;
+    int vtable_index;
+    const char *wrapper;
+    int is_cimport;
+    int inherited_reqs;
+    int inherited_ens;
 } FnDecl;
 
 typedef struct ConstDecl {
@@ -402,6 +424,7 @@ typedef struct ConstDecl {
     int line, col;
     const char *path;
     const char *cname; /* optional package-namespaced C symbol */
+    int is_cimport;
 } ConstDecl;
 
 typedef struct TestDecl {
@@ -410,6 +433,25 @@ typedef struct TestDecl {
     int line, col;
     const char *path;
 } TestDecl;
+
+typedef struct TraitDecl {
+    const char *name;
+    FnDecl **methods;
+    int nmethods;
+    int line, col;
+    const char *path;
+} TraitDecl;
+
+typedef struct ImplDecl {
+    const char *trait_name;
+    const char *type_name;
+    TraitDecl *tr;
+    StructDecl *st;
+    FnDecl **methods;
+    int nmethods;
+    int line, col;
+    const char *path;
+} ImplDecl;
 
 typedef struct {
     FnDecl **fns;
@@ -426,6 +468,12 @@ typedef struct {
     int nimports;
     const char **links;
     int nlinks;
+    TraitDecl **traits;
+    int ntraits;
+    ImplDecl **impls;
+    int nimpls;
+    const char **cimports;
+    int ncimports;
     const char *path;
     const char *pkg_prefix; /* set for content-addressed package modules */
 } Program;
@@ -480,6 +528,7 @@ int prove_program_to(Arena *a, Program *p, int ai_json, FILE *out);
 
 /* ---------------------------------------------------------- integration -- */
 void load_local_imports(Arena *a, Diags *d, Program *p);
+void load_cimports(Arena *a, Diags *d, Program *p);
 int lsp_run(void);
 
 /* ------------------------------------------------------------- formatter - */
@@ -490,6 +539,7 @@ void fmt_expr(Arena *a, Buf *out, Expr *e);
 char *read_file(const char *path, size_t *len);
 int write_file(const char *path, const char *data, size_t len);
 int run_cmd(char *const argv[]);
+extern int lyn_line_directives;
 char *path_dirname(Arena *a, const char *path);
 
 #endif /* LYN_H */

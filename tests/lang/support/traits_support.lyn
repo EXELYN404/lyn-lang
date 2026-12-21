@@ -1,0 +1,13 @@
+struct Counter {
+    value: int
+}
+
+trait Addable {
+    fn add(self, n: int) -> int
+}
+
+impl Addable for Counter {
+    fn add(self, n: int) -> int {
+        return self.value + n
+    }
+}

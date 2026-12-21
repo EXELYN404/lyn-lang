@@ -1,0 +1,37 @@
+// MODE: run
+// EXIT: 0
+// STDOUT: prefix:key
+// STDOUT: true
+import std.io
+
+struct FileStore {
+    name: str
+}
+
+trait StorageBackend {
+    fn put(self, key: str, val: str) -> bool
+        requires key != ""
+    fn get(self, key: str) -> str
+        requires key != ""
+}
+
+impl StorageBackend for FileStore {
+    fn put(self, key: str, val: str) -> bool {
+        return key.len() > 0
+    }
+    fn get(self, key: str) -> str {
+        return self.name + key
+    }
+}
+
+fn save<T: StorageBackend>(store: T, key: str, val: str) -> bool {
+    return store.put(key, val)
+}
+
+fn main() -> int {
+    let s = FileStore { name: "prefix:" }
+    let d: dyn StorageBackend = s
+    io.println(d.get("key"))
+    io.println(save(s, "a", "b"))
+    return 0
+}

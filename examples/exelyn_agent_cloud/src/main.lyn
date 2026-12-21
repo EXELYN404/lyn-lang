@@ -208,7 +208,7 @@ footer{border-top:1px solid rgba(255,255,255,.06);padding:34px 0 60px;color:var(
 <div class="wrap">
   <div class="hero">
     <div>
-      <div class="eyebrow"><span class="dot"></span> Lyn 1.2 · contract-verified runtime</div>
+      <div class="eyebrow"><span class="dot"></span> Lyn 1.3 · contract-verified runtime</div>
       <h1>AI agents you can <em>prove</em> correct.</h1>
       <p class="lede">Exelyn Agent Cloud runs autonomous agents on Lyn, a compiled language where every
       function carries <span class="mono">requires</span>, <span class="mono">ensures</span> and
@@ -219,10 +219,10 @@ footer{border-top:1px solid rgba(255,255,255,.06);padding:34px 0 60px;color:var(
         <a class="btn ghost" href="#playground">Try the verifier</a>
       </div>
       <div class="proof">
-        <div><b>0.51 s</b>SaaS release build</div>
-        <div><b>195 KB</b>native SaaS binary</div>
+        <div><b>0.57 s</b>SaaS release build</div>
+        <div><b>199 KB</b>native SaaS binary</div>
         <div><b>0</b>ASan leaks</div>
-        <div><b>27.1k</b>HTTP req/s, keep-alive</div>
+        <div><b>25.0k</b>HTTP req/s, keep-alive</div>
       </div>
     </div>
     <div class="glass terminal">
@@ -308,29 +308,29 @@ footer{border-top:1px solid rgba(255,255,255,.06);padding:34px 0 60px;color:var(
           </tr>
           <tr style="border-top:1px solid rgba(255,255,255,.06)">
             <td style="padding:11px 8px;color:#8C8C8C">THIS HOST</td>
-            <td style="color:var(--ok)">81 ms · 103 KB · 27.1k req/s</td><td>not installed</td><td>not installed</td>
-            <td>78 ms · 16 KB · 36.4k req/s</td><td>not installed</td><td>research preview</td>
+            <td style="color:var(--ok)">130 ms · 111 KB · 25.0k req/s</td><td>not installed</td><td>not installed</td>
+            <td>82 ms · 16 KB · 30.9k req/s</td><td>not installed</td><td>research preview</td>
           </tr>
           <tr style="border-top:1px solid rgba(255,255,255,.06)">
             <td style="padding:11px 8px;color:#8C8C8C">FOOTPRINT</td>
-            <td style="color:#fff">103 KB CLI / 195 KB SaaS</td><td>300 KB–MB</td><td>2–8 MB</td>
+            <td style="color:#fff">111 KB CLI / 199 KB SaaS</td><td>300 KB–MB</td><td>2–8 MB</td>
             <td>16 KB + libc</td><td>small, libc</td><td>research</td>
           </tr>
         </tbody>
       </table>
-      <p class="sub" style="margin:18px 0 0;font-size:12.5px">Measured on this host: Lyn 81 ms / 103 KB / 27,104 req/s at 0.811 ms p99 ·
-      C 62 ms / 16 KB / 37,901 req/s · C++ 78 ms / 16 KB / 36,416 req/s. Rust, Go, Zig and Rattle columns
+      <p class="sub" style="margin:18px 0 0;font-size:12.5px">Measured on this host: Lyn 130 ms / 111 KB / 25,041 req/s at 0.927 ms p99 ·
+      C 66 ms / 16 KB / 31,398 req/s · C++ 82 ms / 16 KB / 30,946 req/s. Rust, Go, Zig and Rattle columns
       describe compiler and runtime architecture plus typical deployment profiles; they are not presented as
       measurements from this machine.</p>
     </div>
     <div class="glass" style="padding:30px;margin-top:18px">
       <div class="rows">
-        <div class="row"><span class="nm">Compile, minimal CLI</span><div class="bar"><i style="width:81%"></i></div><span class="v">81 ms</span></div>
+        <div class="row"><span class="nm">Compile, minimal CLI</span><div class="bar"><i style="width:90%"></i></div><span class="v">130 ms</span></div>
         <div class="row"><span class="nm">Peak compiler RSS</span><div class="bar"><i style="width:42%"></i></div><span class="v">27 MB</span></div>
-        <div class="row" style="margin-top:8px"><span class="nm">Minimal CLI binary</span><div class="bar"><i style="width:68%"></i></div><span class="v">103 KB</span></div>
-        <div class="row"><span class="nm">HTTP throughput</span><div class="bar"><i style="width:90%"></i></div><span class="v">27,104 req/s</span></div>
-        <div class="row" style="margin-top:8px"><span class="nm">SaaS build</span><div class="bar"><i style="width:6%"></i></div><span class="v">0.51 s</span></div>
-        <div class="row"><span class="nm">SaaS binary</span><div class="bar"><i style="width:17%"></i></div><span class="v">195 KB</span></div>
+        <div class="row" style="margin-top:8px"><span class="nm">Minimal CLI binary</span><div class="bar"><i style="width:72%"></i></div><span class="v">111 KB</span></div>
+        <div class="row"><span class="nm">HTTP throughput</span><div class="bar"><i style="width:88%"></i></div><span class="v">25,041 req/s</span></div>
+        <div class="row" style="margin-top:8px"><span class="nm">SaaS build</span><div class="bar"><i style="width:7%"></i></div><span class="v">0.57 s</span></div>
+        <div class="row"><span class="nm">SaaS binary</span><div class="bar"><i style="width:17%"></i></div><span class="v">199 KB</span></div>
       </div>
     </div>
   </section>
@@ -358,7 +358,7 @@ footer{border-top:1px solid rgba(255,255,255,.06);padding:34px 0 60px;color:var(
   </section>
 
   <footer>
-    <div>© 2026 Exelyn-Research · Lyn 1.2 · Apache-2.0</div>
+    <div>© 2026 Exelyn-Research · Lyn 1.3 · Apache-2.0</div>
     <div>Built with Lyn → C99 → native. No LLVM harmed.</div>
   </footer>
 </div>
@@ -1597,7 +1597,7 @@ fn h_events(req: Request) -> Response {
         }
     }
     let mut ev: List<str> = []
-    ev.push(sse_event("info", "lyn verify --ai-json  (runtime " + "1.2.0" + ")"))
+    ev.push(sse_event("info", "lyn verify --ai-json  (runtime " + "1.3.0" + ")"))
     ev.push(sse_event("info", "agent: " + name + " · model lyn-verify-1"))
     ev.push(sse_event("t", "parse   src/agent.lyn ........ 1.2 ms"))
     ev.push(sse_event("t", "typecheck ................... 0.8 ms"))

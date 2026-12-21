@@ -14,6 +14,8 @@ typedef struct {
     int depth;
     int type_depth;
     int block_depth;
+    const char *generic_name;
+    const char *generic_bound;
 } P;
 
 static void next(P *p);
@@ -209,6 +211,19 @@ static Expr *make_interp(P *p, Token tok) {
 
 /* ---------------------------------------------------------------- types -- */
 static Type *parse_type(P *p) {
+    if (p->cur.k == TK_DYN) {
+        int line = p->cur.line, col = p->cur.col;
+        next(p);
+        if (p->cur.k != TK_IDENT) {
+            err(p, "E1126", "syntax_error", "expected a trait name after `dyn`", NULL);
+            p->type_depth--;
+            return mk_type(p, TY_ERR, "?", NULL, NULL);
+        }
+        const char *name = p->cur.s;
+        next(p);
+        (void)line; (void)col;
+        return mk_type(p, TY_DYN, name, NULL, NULL);
+    }
     if (p->type_depth++ > 256) {
         err(p, "E1118", "nesting_too_deep", "type nesting exceeds 256 levels",
             "simplify the type expression");
@@ -224,7 +239,11 @@ static Type *parse_type(P *p) {
     int line = p->cur.line, col = p->cur.col;
     next(p);
     Type *t;
-    if (strcmp(name, "int") == 0) t = mk_type(p, TY_INT, name, NULL, NULL);
+    if (p->generic_name && strcmp(name, p->generic_name) == 0) {
+        t = mk_type(p, TY_DYN, p->generic_bound ? p->generic_bound : name, NULL, NULL);
+        t->is_generic = 1;
+        t->generic_name = name;
+    } else if (strcmp(name, "int") == 0) t = mk_type(p, TY_INT, name, NULL, NULL);
     else if (strcmp(name, "float") == 0) t = mk_type(p, TY_FLOAT, name, NULL, NULL);
     else if (strcmp(name, "str") == 0) t = mk_type(p, TY_STR, name, NULL, NULL);
     else if (strcmp(name, "bool") == 0) t = mk_type(p, TY_BOOL, name, NULL, NULL);
@@ -1167,12 +1186,12 @@ static void parse_const(P *p) {
     p->p->consts[p->p->nconsts++] = c;
 }
 
-static void parse_fn(P *p, int is_extern) {
+static FnDecl *parse_fn(P *p, int is_extern, int trait_signature) {
     int line = p->cur.line, col = p->cur.col;
     next(p);
     if (p->cur.k != TK_IDENT) {
         err(p, "E1114", "syntax_error", "expected a function name", NULL);
-        return;
+        return NULL;
     }
     FnDecl *f = (FnDecl *)arena_alloc(p->a, sizeof(FnDecl));
     f->name = p->cur.s;
@@ -1180,6 +1199,27 @@ static void parse_fn(P *p, int is_extern) {
     f->col = col;
     f->path = p->p->path;
     next(p);
+    const char *saved_generic = p->generic_name;
+    const char *saved_bound = p->generic_bound;
+    if (accept(p, TK_LT)) {
+        if (p->cur.k != TK_IDENT) {
+            err(p, "E1127", "syntax_error", "expected a type parameter name", NULL);
+        } else {
+            const char *tp = p->cur.s;
+            next(p);
+            expect(p, TK_COLON, "`:`");
+            if (p->cur.k != TK_IDENT) {
+                err(p, "E1128", "syntax_error", "expected a trait bound", NULL);
+            } else {
+                p->generic_name = tp;
+                p->generic_bound = p->cur.s;
+                f->type_param = tp;
+                f->type_bound = p->cur.s;
+                next(p);
+            }
+            expect(p, TK_GT, "`>`");
+        }
+    }
     expect(p, TK_LPAREN, "`(`");
     Param *params = NULL;
     int n = 0, pcap = 0;
@@ -1192,6 +1232,24 @@ static void parse_fn(P *p, int is_extern) {
             params = (Param *)grow_arena(p, params, sizeof(Param), n, &pcap);
         params[n].name = p->cur.s;
         params[n].line = p->cur.line;
+        if (!strcmp(p->cur.s, "self") &&
+            (p->lx.pos < p->lx.len)) {
+            /* `self` is an implicit receiver with no explicit type. */
+            int is_self = 0;
+            next(p);
+            if (p->cur.k == TK_COMMA || p->cur.k == TK_RPAREN) {
+                params[n].is_self = 1;
+                params[n].ty = mk_type(p, TY_STRUCT, "Self", NULL, NULL);
+                is_self = 1;
+            } else {
+                expect(p, TK_COLON, "`:`");
+                params[n].ty = parse_type(p);
+            }
+            (void)is_self;
+            n++;
+            if (!accept(p, TK_COMMA)) break;
+            continue;
+        }
         next(p);
         expect(p, TK_COLON, "`:`");
         params[n].ty = parse_type(p);
@@ -1229,17 +1287,114 @@ static void parse_fn(P *p, int is_extern) {
     f->ens = ens;
     f->nens = nens;
     f->is_extern = is_extern;
+    f->is_trait_sig = trait_signature;
 
-    if (p->cur.k == TK_LBRACE && !is_extern) f->body = parse_block(p);
+    if (trait_signature) {
+        accept(p, TK_SEMI);
+    } else if (p->cur.k == TK_LBRACE && !is_extern) f->body = parse_block(p);
     else if (is_extern) {
         f->is_extern = 1;
         accept(p, TK_SEMI);
     } else if (accept(p, TK_SEMI)) f->is_extern = 1;
     else err(p, "E1116", "syntax_error", "expected a function body", NULL);
+    p->generic_name = saved_generic;
+    p->generic_bound = saved_bound;
 
-    p->p->fns = (FnDecl **)realloc(p->p->fns,
-                                   sizeof(FnDecl *) * (size_t)(p->p->nfns + 1));
-    p->p->fns[p->p->nfns++] = f;
+    if (!trait_signature) {
+        p->p->fns = (FnDecl **)realloc(
+            p->p->fns, sizeof(FnDecl *) * (size_t)(p->p->nfns + 1));
+        p->p->fns[p->p->nfns++] = f;
+    }
+    return f;
+}
+
+static void parse_trait(P *p) {
+    int line = p->cur.line, col = p->cur.col;
+    next(p);
+    if (p->cur.k != TK_IDENT) {
+        err(p, "E1129", "syntax_error", "expected a trait name", NULL);
+        return;
+    }
+    TraitDecl *t = (TraitDecl *)arena_alloc(p->a, sizeof(TraitDecl));
+    t->name = p->cur.s;
+    t->line = line;
+    t->col = col;
+    t->path = p->p->path;
+    next(p);
+    expect(p, TK_LBRACE, "`{`");
+    FnDecl **methods = NULL;
+    int n = 0, cap = 0;
+    while (p->cur.k != TK_RBRACE && p->cur.k != TK_EOF) {
+        if (p->cur.k != TK_FN) {
+            err(p, "E1130", "syntax_error", "expected `fn` in trait declaration", NULL);
+            next(p);
+            continue;
+        }
+        FnDecl *f = parse_fn(p, 0, 1);
+        if (!f) continue;
+        if (n == cap)
+            methods = (FnDecl **)grow_arena(p, methods, sizeof(FnDecl *), n, &cap);
+        methods[n++] = f;
+    }
+    t->methods = methods;
+    t->nmethods = n;
+    expect(p, TK_RBRACE, "`}`");
+    p->p->traits = (TraitDecl **)realloc(
+        p->p->traits, sizeof(TraitDecl *) * (size_t)(p->p->ntraits + 1));
+    p->p->traits[p->p->ntraits++] = t;
+}
+
+static void parse_impl(P *p) {
+    int line = p->cur.line, col = p->cur.col;
+    next(p);
+    if (p->cur.k != TK_IDENT) {
+        err(p, "E1131", "syntax_error", "expected a trait name after `impl`", NULL);
+        return;
+    }
+    ImplDecl *im = (ImplDecl *)arena_alloc(p->a, sizeof(ImplDecl));
+    im->trait_name = p->cur.s;
+    im->line = line;
+    im->col = col;
+    im->path = p->p->path;
+    next(p);
+    if (p->cur.k != TK_FOR) {
+        /* `for` is currently a keyword token, handled below. */
+    }
+    expect(p, TK_FOR, "`for`");
+    if (p->cur.k != TK_IDENT) {
+        err(p, "E1132", "syntax_error", "expected a type name after `for`", NULL);
+        return;
+    }
+    im->type_name = p->cur.s;
+    next(p);
+    expect(p, TK_LBRACE, "`{`");
+    FnDecl **methods = NULL;
+    int n = 0, cap = 0;
+    while (p->cur.k != TK_RBRACE && p->cur.k != TK_EOF) {
+        if (p->cur.k != TK_FN) {
+            err(p, "E1133", "syntax_error", "expected `fn` in impl block", NULL);
+            next(p);
+            continue;
+        }
+        size_t before = (size_t)p->p->nfns;
+        parse_fn(p, 0, 0);
+        if ((size_t)p->p->nfns > before) {
+            FnDecl *f = p->p->fns[p->p->nfns - 1];
+            f->is_impl = 1;
+            f->trait_name = im->trait_name;
+            f->impl_type = im->type_name;
+            if (n == cap)
+                methods = (FnDecl **)grow_arena(p, methods, sizeof(FnDecl *), n,
+                                                &cap);
+            methods[n++] = f;
+        }
+    }
+    expect(p, TK_RBRACE, "`}`");
+    im->methods = methods;
+    im->nmethods = n;
+    p->p->impls = (ImplDecl **)realloc(
+        p->p->impls, sizeof(ImplDecl *) * (size_t)(p->p->nimpls + 1));
+    p->p->impls[p->p->nimpls++] = im;
 }
 
 static void parse_test(P *p) {
@@ -1290,8 +1445,16 @@ Program *parse_program(Arena *a, Diags *d, const char *path, const char *src,
             parse_struct(&p);
             continue;
         }
+        if (p.cur.k == TK_TRAIT) {
+            parse_trait(&p);
+            continue;
+        }
+        if (p.cur.k == TK_IMPL) {
+            parse_impl(&p);
+            continue;
+        }
         if (p.cur.k == TK_FN) {
-            parse_fn(&p, 0);
+            parse_fn(&p, 0, 0);
             continue;
         }
         if (p.cur.k == TK_EXTERN) {
@@ -1303,11 +1466,28 @@ Program *parse_program(Arena *a, Diags *d, const char *path, const char *src,
                 err(&p, "E1123", "syntax_error", "expected `fn` after `extern`", NULL);
                 continue;
             }
-            parse_fn(&p, 1);
+            parse_fn(&p, 1, 0);
             continue;
         }
         if (p.cur.k == TK_AT) {
             next(&p);
+            if (p.cur.k == TK_IDENT && p.cur.s && strcmp(p.cur.s, "cimport") == 0) {
+                next(&p);
+                expect(&p, TK_LPAREN, "`(`");
+                if (p.cur.k != TK_STR && p.cur.k != TK_RAWSTR) {
+                    err(&p, "E1134", "syntax_error",
+                        "expected a C header name string", NULL);
+                    continue;
+                }
+                prog->cimports = (const char **)realloc(
+                    prog->cimports,
+                    sizeof(char *) * (size_t)(prog->ncimports + 1));
+                prog->cimports[prog->ncimports++] = p.cur.s;
+                next(&p);
+                expect(&p, TK_RPAREN, "`)`");
+                accept(&p, TK_SEMI);
+                continue;
+            }
             if (p.cur.k != TK_IDENT || !p.cur.s || strcmp(p.cur.s, "link") != 0) {
                 err(&p, "E1124", "syntax_error", "expected `@link(\"library\")`", NULL);
                 continue;
@@ -1351,7 +1531,8 @@ Program *parse_program(Arena *a, Diags *d, const char *path, const char *src,
         }
         while (p.cur.k != TK_EOF && p.cur.k != TK_FN && p.cur.k != TK_STRUCT &&
                p.cur.k != TK_CONST && p.cur.k != TK_IMPORT &&
-               p.cur.k != TK_LET)
+               p.cur.k != TK_LET && p.cur.k != TK_TRAIT &&
+               p.cur.k != TK_IMPL && p.cur.k != TK_AT)
             next(&p);
     }
     return prog;
