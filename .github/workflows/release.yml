@@ -132,6 +132,8 @@ jobs:
           - target: linux-aarch64
             os: ubuntu-24.04-arm
             archive: lyn-linux-aarch64.tar.gz
+          # macos-14 maps to an unsupported organization runner configuration.
+          # macos-15 is the supported arm64 runner for this target.
           - target: darwin-arm64
             os: macos-15
             archive: lyn-darwin-arm64.tar.gz
