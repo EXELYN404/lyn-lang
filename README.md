@@ -14,6 +14,7 @@
   <a href="#quickstart">Quickstart</a> ·
   <a href="#update-lyn">Update</a> ·
   <a href="#contracts">Contracts</a> ·
+  <a href="docs/contract-card.md">Contract Card</a> ·
   <a href="#proving">Proving</a> ·
   <a href="#packages">Packages</a> ·
   <a href="#diagnostics">Diagnostics</a> ·
@@ -159,6 +160,14 @@ The active prefix comes from the running binary: `/usr/local/bin/lyn` maps to `/
 ## Contracts
 
 Contracts are written next to the function or struct they protect. They are not comments and they are not a separate specification file.
+
+<p align="center">
+  <a href="docs/contract-card.md">
+    <img src="assets/lyn-contract-card.png" alt="Lyn v1.2.0 contract verification card: struct invariants, requires and ensures clauses, a fail-closed policy gate, and kernel audit output" width="100%">
+  </a>
+</p>
+
+<p align="center"><sub>Contract verification at a glance. <a href="docs/contract-card.md">Open the annotated preview and notes</a>.</sub></p>
 
 ```lyn
 import std.io
@@ -740,7 +749,8 @@ runtime/    ARC strings/lists/maps, JSON, SHA-256, WAL store, HTTP server
 std/        Lyn-level std module surface and offline reference
 tests/      Contract, memory-safety, and concurrency suites
 examples/   exelyn_agent_cloud — full-stack agent workflow SaaS in Lyn
-assets/     Logo, banner, and metrics SVGs
+assets/     Logo, banner, metrics, and contract verification card
+docs/       Contract card preview and verification notes
 SPEC.md     Language specification
 ```
 
